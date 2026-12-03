@@ -56,24 +56,34 @@ async function call<T>(path: string, body?: object): Promise<T> {
 interface RoomFlowProps {
   mode: string | null;
   onRoomChange: (active: boolean) => void;
+  initialInvite?: string;
+  onUnavailable?: (message: string, status: number) => void;
+  showAsyncList?: boolean;
 }
 
 export const RoomFlow = defineComponent((props: RoomFlowProps) => {
   const state = reactive({
-    room: null as Room | null, token: null as string | null, invite: null as string | null,
+    room: null as Room | null, token: null as string | null, invite: props.initialInvite ?? null,
     inviteRole: 'listener' as 'listener' | 'observer', inviteMinutes: 60, inviteOnce: true, shareUrl: '',
     error: '', reconnecting: false, busy: false, durationSeconds: 30,
     retellStyle: 'auditory' as 'auditory' | 'keywords', topic: '家庭日常', customTopic: '',
     unlockOpen: false, unlockPin: '', task: null as { roundId: string; focus: string } | null, focus: '',
     labelingRound: null as string | null, handoffRound: null as string | null,
     capturingRound: null as string | null, reportDismissed: null as string | null,
-    asyncMessages: [] as AsyncMessage[], asyncListError: false, asyncListOpen: false,
+    asyncMessages: [] as AsyncMessage[], asyncListError: false, asyncListOpen: props.showAsyncList ?? false,
   });
   function update<K extends keyof typeof state>(key: K, value: (typeof state)[K]) {
     state[key] = value;
   }
   const player = shallowRef<HTMLAudioElement | null>(null);
   const observerRetellPlayer = shallowRef<HTMLAudioElement | null>(null);
+  const stepHeading = shallowRef<HTMLHeadingElement | null>(null);
+  watch(() => state.room?.stage, (stage, previous) => {
+    if (!javaBackend || !state.room || !isSameDevice(state.room.mode)) return;
+    if (stage === 'LISTENER_CLARIFICATION' || (previous === 'LISTENER_CLARIFICATION' && stage === 'MUTUAL_CONFIRM')) {
+      stepHeading.value?.focus();
+    }
+  }, { flush: 'post' });
   let engagement: ReturnType<typeof trackListenerEngagement> | null = null;
   watch(() => {
     const room = state.room;
@@ -104,7 +114,10 @@ export const RoomFlow = defineComponent((props: RoomFlowProps) => {
 
   const refresh = async (id: string, isEntry = false) => {
     const room = await call<Room>(`/api/rooms/${id}`);
-    if (isEntry && javaBackend && room.mode === 'async') state.inviteMinutes = 0;
+    if (isEntry && javaBackend && room.mode === 'async') {
+      state.inviteMinutes = 0;
+      if (state.invite) state.shareUrl = invitationUrl(state.invite);
+    }
     applySnapshot(room, isEntry);
     if (live) state.reconnecting = false;
   };
@@ -123,6 +136,7 @@ export const RoomFlow = defineComponent((props: RoomFlowProps) => {
       state.error = cause instanceof Error ? cause.message : '训练室恢复失败，请刷新重试。';
       if (cause instanceof HttpError && [401, 403, 404].includes(cause.status)) {
         history.replaceState({}, '', location.pathname);
+        props.onUnavailable?.(state.error, cause.status);
         props.onRoomChange(false);
       }
     });
@@ -143,6 +157,7 @@ export const RoomFlow = defineComponent((props: RoomFlowProps) => {
           state.room = null;
           state.error = '训练室已关闭或会话已失效';
           history.replaceState({}, '', location.pathname);
+          props.onUnavailable?.(state.error, cause.status);
           props.onRoomChange(false);
         } else state.reconnecting = true;
       });
@@ -248,6 +263,7 @@ export const RoomFlow = defineComponent((props: RoomFlowProps) => {
   const leave = () => void run(async () => {
     if (!state.room) return;
     await call(`/api/rooms/${state.room.id}/leave`, {});
+    if (!live) return;
     Object.assign(state, { room: null, invite: null, shareUrl: '', inviteRole: 'listener' });
     history.replaceState({}, '', location.pathname);
     props.onRoomChange(false);
@@ -387,7 +403,7 @@ export const RoomFlow = defineComponent((props: RoomFlowProps) => {
           <span>第 {step.number} 步 / {step.count} · {step.label}</span>
           <div aria-hidden="true">{Array.from({ length: step.count }, (_, index) => <i key={index} class={index < step.number ? 'filled' : ''} />)}</div>
         </div>
-        <h1 class="flow-title">{step.title}</h1>
+        <h1 class="flow-title" tabindex={-1} ref={stepHeading}>{step.title}</h1>
         <p class="flow-context" data-seat={sameDevice ? roundRole : undefined}>{room.topic} · {names[roundRole ?? room.you.role]}{sameDevice ? ` · 座位 ${roundRole === 'listener' ? 'B' : 'A'}` : ''}{javaBackend && teen ? ` · ${roundRole === childRole ? teen.nickname : '家长'}` : ''}</p>
         <div class="card round-content">
           {room.stage === 'TASK' && !recording && (room.you.role === 'speaker' ? <>
@@ -441,4 +457,4 @@ export const RoomFlow = defineComponent((props: RoomFlowProps) => {
       {room && !guardianPanel && <button class="danger" disabled={busy} onClick={!javaBackend && teen?.locked ? () => update('unlockOpen', true) : leave}>{!javaBackend && teen?.locked ? '交还监护人' : ownsRoom ? '结束并关闭训练室' : '离开训练室'}</button>}
     </section>;
   };
-}, { name: 'RoomFlow', props: ['mode', 'onRoomChange'] });
+}, { name: 'RoomFlow', props: ['mode', 'onRoomChange', 'initialInvite', 'onUnavailable', 'showAsyncList'] });

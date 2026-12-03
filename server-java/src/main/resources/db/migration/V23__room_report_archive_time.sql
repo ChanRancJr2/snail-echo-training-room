@@ -1,0 +1,1 @@
+ALTER TABLE rounds ADD COLUMN archived_at TIMESTAMP(6) NULL;

@@ -11,6 +11,7 @@ import java.util.UUID;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,11 +24,14 @@ public class RoomService {
     private static final Set<String> ASYNC_INVITABLE = Set.of("TASK", "SPEAKER_RECORDING", "KEYPOINT_CONFIRM", "ASYNC_PENDING");
     private final RoomMapper database;
     private final Optional<ComparisonService> comparisons;
+    private final boolean publicLobby;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder(12);
 
-    RoomService(RoomMapper database, Optional<ComparisonService> comparisons) {
+    RoomService(RoomMapper database, Optional<ComparisonService> comparisons,
+                @Value("${echo.studio.public-lobby:true}") boolean publicLobby) {
         this.database = database;
         this.comparisons = comparisons;
+        this.publicLobby = publicLobby;
     }
 
     record CreateResult(State state, String inviteToken, @JsonIgnore boolean created) {}
@@ -40,10 +44,10 @@ public class RoomService {
                  String topic, long version, String roundId, String stage, Instant deadlineAt,
                  Long roundVersion, String activeSeat, String speakerAudioId, String listenerAudioId,
                  You you, List<Participant> members, String terminalReason, ComparisonService.Practice previousPractice,
-                 String reportRole, Teen teen) {}
+                 String reportRole, Teen teen, String visibility) {}
 
     public CreateResult create(String actor, String key, String mode, int seconds, String style, String topic,
-                               String teenNickname, String teenRole) {
+                               String teenNickname, String teenRole, String visibility) {
         // Lock the owning session once, so concurrent retries see the first committed room.
         if (database.lockSession(actor) == null) throw new ApiFailure(401, "UNAUTHENTICATED");
         var existing = database.createdRoom(actor, key);
@@ -53,17 +57,41 @@ public class RoomService {
             if (firstTeenRole == null) firstTeenRole = existing.teenRole();
             if (seconds != existing.durationSeconds() || !style.equals(existing.retellStyle()) || !topic.equals(existing.topic())
                     || !mode.equals(existing.mode()) || !Objects.equals(teenNickname, existing.teenNickname())
-                    || !Objects.equals(teenRole, firstTeenRole)) {
+                    || !Objects.equals(teenRole, firstTeenRole) || !visibility.equals(existing.initialVisibility())) {
                 throw new ApiFailure(409, "CREATE_KEY_REUSED");
             }
             return new CreateResult(state(existing, actor, database.members(existing.id())), null, false);
         }
         String id = uuid();
-        database.insertRoom(id, actor, key, seconds, style, topic, mode, teenNickname, teenRole);
+        database.insertRoom(id, actor, key, seconds, style, topic, mode, teenNickname, teenRole, visibility);
         database.insertMember(uuid(), id, actor, "speaker", null);
         var invitation = sameDevice(mode) ? null : newInvite(id, "listener", "async".equals(mode) ? 0 : 1440, 1, null);
         return new CreateResult(state(database.room(id), actor, database.members(id)),
                 invitation == null ? null : invitation.token(), true);
+    }
+
+    public State visibility(String roomId, String actor, String visibility, long expectedVersion) {
+        var room = lockRoom(roomId);
+        var members = database.members(roomId);
+        member(members, actor);
+        if (!actor.equals(room.ownerId())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
+        if ("CLOSED".equals(room.status()) || sameDevice(room.mode())) throw new ApiFailure(409, "WRONG_STAGE");
+        if (room.version() != expectedVersion) throw new ApiFailure(409, "STALE_VERSION");
+        if (!visibility.equals(room.visibility())) database.setVisibility(roomId, visibility);
+        return state(database.room(roomId), actor, members);
+    }
+
+    public State joinPublic(String roomId, String actor) {
+        var room = lockRoom(roomId);
+        if (!publicLobby || !"public".equals(room.visibility())) throw new ApiFailure(404, "ROOM_NOT_FOUND");
+        database.removeExpiredMembers(roomId);
+        var members = database.members(roomId);
+        if ("CLOSED".equals(room.status())) throw new ApiFailure(409, "ROOM_NOT_WAITING");
+        if (members.stream().anyMatch(member -> actor.equals(member.sessionId()))) return state(room, actor, members);
+        if (!database.hasPublicSeat(roomId)) throw new ApiFailure(409, "PUBLIC_SEAT_UNAVAILABLE");
+        database.insertMember(uuid(), roomId, actor, "listener", null);
+        database.advanceVersion(roomId);
+        return state(database.room(roomId), actor, database.members(roomId));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -328,7 +356,7 @@ public class RoomService {
         var teen = room.teenRole() == null ? null : new Teen(room.teenNickname(), room.teenRole(),
                 archived && round != null ? round.teenRole() : null);
         String activeSeat = round == null || !sameDevice(room.mode()) ? null
-                : "LISTENER_RETELL".equals(round.stage()) ? "listener" : "speaker";
+                : Set.of("LISTENER_RETELL", "LISTENER_CLARIFICATION").contains(round.stage()) ? "listener" : "speaker";
         boolean canReadSpeakerAudio = round != null && !archived
                 && (!"async".equals(room.mode()) || actor.equals(round.speakerSessionId()) || actor.equals(round.listenerSessionId()));
         return new State(room.id(), room.mode(), room.status(), room.durationSeconds(), room.retellStyle(), room.topic(),
@@ -336,7 +364,7 @@ public class RoomService {
                 round == null ? null : round.deadlineAt(), round == null ? null : round.version(),
                 activeSeat, canReadSpeakerAudio ? round.speakerAudioId() : null, round == null || archived ? null : round.listenerAudioId(),
                 new You(me.id(), me.role(), me.ready(), actor.equals(room.ownerId())), participants,
-                round == null ? null : round.terminalReason(), previousPractice, reportRole, teen);
+                round == null ? null : round.terminalReason(), previousPractice, reportRole, teen, room.visibility());
     }
 
     static boolean sameDevice(String mode) {

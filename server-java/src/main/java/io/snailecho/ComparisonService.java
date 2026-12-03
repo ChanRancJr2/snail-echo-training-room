@@ -1,5 +1,7 @@
 package io.snailecho;
 
+import java.time.Instant;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -89,7 +91,8 @@ class ComparisonService {
     }
     record Transcripts(String speaker, String listener, boolean speakerPending) {}
     record Report(String topic, String focus, String speaker, String listener, String speakerAudioId,
-                  String listenerAudioId, int hintLevel) {}
+                  String listenerAudioId, int hintLevel, String roomId, String mode, String role,
+                  Instant archivedAt, Instant lastActivityAt, boolean replayUsed, boolean keywordsUsed) {}
     record View(int total, long complete, long accurate, List<Issue> issues, boolean adviceAccepted,
                 Transcripts transcripts, Report report, String provider, int excluded, boolean listenerAdviceAccepted,
                 CoachingAdvice.View advice, long version, WholeRoundFeedback wholeRoundFeedback, RecordingIds recordings) {}
@@ -270,7 +273,9 @@ class ComparisonService {
         if (archived) {
             var details = comparisons.report(id);
             report = new Report(access.room().topic(), details.focus(), details.speaker(), details.listener(),
-                    round.speakerAudioId(), round.listenerAudioId(), details.hintLevel());
+                    round.speakerAudioId(), round.listenerAudioId(), details.hintLevel(), access.room().id(),
+                    access.room().mode(), access.role(), details.archivedAt(), details.lastActivityAt(),
+                    details.replayUsed(), details.keywordsUsed());
         }
         var coaching = archived || "ADVICE".equals(round.stage()) ? advice.view("room:" + id) : null;
         if (coaching != null && !"observer".equals(access.role())) {
@@ -283,13 +288,31 @@ class ComparisonService {
                 observer ? null : review.wholeRoundFeedback(), new RecordingIds(round.speakerAudioId(), round.listenerAudioId()));
     }
 
+    record ArchivedScore(int accurate, int total) {}
+
+    // The caller selects ciphertext only for current participants in archived rounds.
+    ArchivedScore archivedScore(String id, byte[] ciphertext) {
+        if (ciphertext == null) return null;
+        Review review;
+        try {
+            review = decode(id, new ComparisonMapper.StoredReview(ciphertext));
+        } catch (IllegalStateException unreadableReport) {
+            return null;
+        }
+        var feedback = review.wholeRoundFeedback();
+        if (review.items().isEmpty()) return new ArchivedScore(0, 0);
+        if (feedback == null || feedback.accuratePointIds() == null) return null;
+        var ids = Set.copyOf(feedback.accuratePointIds());
+        int accurate = (int) review.items().stream().filter(item -> ids.contains(item.id())).count();
+        return new ArchivedScore(accurate, review.items().size());
+    }
+
     private static List<Item> scoredItems(Review review) {
         return review.wholeRoundFeedback() != null ? review.items()
                 : review.items().stream().filter(ComparisonService::countsInResults).toList();
     }
 
-    public Updated labelWholeRound(String id, String actor, long version, List<String> retell, List<String> expression,
-                                  List<String> accuratePointIds) {
+    public Updated labelWholeRound(String id, String actor, long version, List<String> retell, List<String> accuratePointIds) {
         var access = edit(id, actor, version, "speaker", "SPEAKER_LABELING", "MUTUAL_CONFIRM", "LISTENER_CLARIFICATION");
         if (!RoomService.sameDevice(access.room().mode()) && "SPEAKER_LABELING".equals(access.round().stage())) {
             throw new ApiFailure(409, "WRONG_STAGE");
@@ -297,28 +320,30 @@ class ComparisonService {
         var review = load(id);
         var prior = review.wholeRoundFeedback();
         var pointIds = review.items().stream().map(Item::id).collect(Collectors.toSet());
-        var feedback = WholeRoundFeedback.create(retell, expression, prior == null ? "" : prior.note())
-                .withAccuratePoints(accuratePointIds, pointIds);
+        var feedback = WholeRoundFeedback.create(retell, prior == null ? List.of() : prior.expressionTags(), prior == null ? "" : prior.note())
+                .withAccuratePoints(accuratePointIds, pointIds)
+                .withListenerSelfTags(prior == null || prior.listenerSelfTags() == null ? List.of() : prior.listenerSelfTags());
         return persist(access, new Review(review.items(), review.adviceAccepted(), review.provider(),
                 review.listenerAdviceAccepted(), feedback, true), "ADVICE");
     }
 
     public Updated openWholeRoundReview(String id, String actor, long version) {
         var access = edit(id, actor, version, "speaker", "SPEAKER_LABELING");
-        if (RoomService.sameDevice(access.room().mode())) throw new ApiFailure(409, "WRONG_STAGE");
         return persist(access, load(id), "LISTENER_CLARIFICATION");
     }
 
-    public Updated clarifyWholeRound(String id, String actor, long version, String note) {
+    public Updated clarifyWholeRound(String id, String actor, long version, String note, List<String> listenerSelfTags) {
         var access = edit(id, actor, version, "listener", "LISTENER_CLARIFICATION", "MUTUAL_CONFIRM");
         var review = load(id);
         var prior = review.wholeRoundFeedback();
         var feedback = WholeRoundFeedback.create(prior == null ? List.of() : prior.retellTags(),
-                prior == null ? List.of() : prior.expressionTags(), note);
-        // The room lock serializes this write with label submission. Saving a note
-        // keeps the shared step version unchanged so the speaker's form stays valid.
-        comparisons.save(id, seal(id, new Review(review.items(), review.adviceAccepted(), review.provider(),
-                review.listenerAdviceAccepted(), feedback, true)));
+                prior == null ? List.of() : prior.expressionTags(), note)
+                .withListenerSelfTags(listenerSelfTags != null ? listenerSelfTags : prior == null ? null : prior.listenerSelfTags());
+        var updated = new Review(review.items(), review.adviceAccepted(), review.provider(),
+                review.listenerAdviceAccepted(), feedback, true);
+        if (RoomService.sameDevice(access.room().mode())) return persist(access, updated, "MUTUAL_CONFIRM");
+        // Keep the shared step version while the two roles complete their forms in parallel.
+        comparisons.save(id, seal(id, updated));
         return current(access.round());
     }
 
@@ -415,8 +440,10 @@ class ComparisonService {
         var round = audio.round(id);
         String role = actor.equals(round.speakerSessionId()) ? "speaker"
                 : actor.equals(round.listenerSessionId()) ? "listener" : member.role().equals("observer") ? "observer" : null;
+        if ("speaker".equals(role) && actor.equals(round.listenerSessionId()) && RoomService.sameDevice(room.mode())
+                && "LISTENER_CLARIFICATION".equals(round.stage())) role = "listener";
         boolean archived = "ARCHIVED".equals(round.stage());
-        if (role == null || archived && "observer".equals(role)) throw new ApiFailure(403, "FORBIDDEN_ROLE");
+        if (role == null || archived && "observer".equals(member.role())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
         if (lock || !archived) {
             if (!"ACTIVE".equals(room.status()) || !id.equals(rooms.latestRound(roomId).id())) {
                 throw new ApiFailure(409, "ROOM_NOT_ACTIVE");

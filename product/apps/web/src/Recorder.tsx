@@ -197,7 +197,7 @@ export const Recorder = defineComponent({
       }
     }
 
-    return () => <section class="recorder"><h2>{props.kind === 'speaker' ? '表达录音' : '复述录音'}</h2>
+    return () => <section class="recorder" data-recording-pending={state.value !== 'idle' ? 'true' : undefined}><h2>{props.kind === 'speaker' ? '表达录音' : '复述录音'}</h2>
       <p>最长 {props.maxSeconds} 秒。录音仅在确认上传后发送；可暂停、预听或删除重录。</p>
       <div class="record-time">{String(Math.floor(seconds.value / 60)).padStart(2, '0')}:{String(seconds.value % 60).padStart(2, '0')}</div>
       {error.value && <p role="alert" class="error-text">{error.value}</p>}

@@ -43,7 +43,10 @@ class RoomController {
     record CreateRequest(@NotNull @Pattern(regexp = "sync|solo|async") String mode,
                          @NotNull @Size(min = 8, max = 100) String createKey,
                          Integer durationSeconds, @Pattern(regexp = "auditory|keywords") String retellStyle,
-                         @Size(max = 80) String topic, @Valid TeenInput teen) {}
+                         @Size(max = 80) String topic, @Valid TeenInput teen,
+                         @Pattern(regexp = "private|public") String visibility) {}
+    record VisibilityRequest(@NotNull @Pattern(regexp = "private|public") String visibility,
+                             @NotNull @Min(1) Long expectedVersion) {}
     record InviteRequest(@NotNull @Pattern(regexp = "listener|observer") String role,
                          @NotNull @Min(0) @Max(10080) Integer minutes,
                          @NotNull @Min(1) @Max(10) Integer maxUses,
@@ -115,8 +118,25 @@ class RoomController {
         String topic = request.topic() == null ? "家庭日常" : request.topic().strip();
         if (topic.isEmpty()) throw invalid();
         if (request.teen() != null) throw invalid();
-        var data = rooms.create(actor, request.createKey(), request.mode(), seconds, style, topic, null, null);
+        String visibility = request.visibility() == null ? "private" : request.visibility();
+        if (RoomService.sameDevice(request.mode()) && "public".equals(visibility)) throw invalid();
+        var data = rooms.create(actor, request.createKey(), request.mode(), seconds, style, topic, null, null, visibility);
         return ResponseEntity.status(data.created() ? 201 : 200).body(data);
+    }
+
+    @PostMapping("/api/rooms/{roomId}/join-public")
+    RoomService.State joinPublic(@PathVariable UUID roomId,
+                                 @RequestHeader(value = "Origin", required = false) String from,
+                                 @CookieValue(value = SESSION, required = false) String cookie) {
+        return rooms.joinPublic(roomId.toString(), actor(from, cookie));
+    }
+
+    @PostMapping("/api/rooms/{roomId}/visibility")
+    RoomService.State visibility(@PathVariable UUID roomId,
+                                 @RequestHeader(value = "Origin", required = false) String from,
+                                 @CookieValue(value = SESSION, required = false) String cookie,
+                                 @Valid @RequestBody VisibilityRequest request) {
+        return rooms.visibility(roomId.toString(), actor(from, cookie), request.visibility(), request.expectedVersion());
     }
 
     @GetMapping("/api/rooms/{roomId}")

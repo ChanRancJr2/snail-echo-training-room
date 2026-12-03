@@ -16,12 +16,10 @@ import java.util.stream.Collectors;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = "echo.processing.enabled", havingValue = "true")
 class SoloPracticeScoring {
     private static final Logger LOG = LoggerFactory.getLogger(SoloPracticeScoring.class);
     private static final Pattern WORDS = Pattern.compile("[\\p{P}\\s]");
@@ -47,6 +45,11 @@ class SoloPracticeScoring {
 
     void validateMaterial(String id) {
         if (!materials.containsKey(id)) throw new ApiFailure(400, "INVALID_INPUT");
+    }
+
+    Material material(String id) {
+        validateMaterial(id);
+        return materials.get(id);
     }
 
     Outcome compare(String materialId, String transcript) {

@@ -27,11 +27,20 @@ jobs:
           cache: npm
           cache-dependency-path: product/package-lock.json
       - uses: actions/setup-java@v5
+        id: java
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
           cache-dependency-path: server-java/pom.xml
+      - name: Restore Maven dependencies from a previous verified build
+        if: steps.java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          # Match setup-java's absolute path, which is part of the cache version.
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('server-java/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
       - name: Use the same Maven as the release builder
         run: |
           docker pull maven:3.9.16-eclipse-temurin-21
@@ -63,6 +72,9 @@ jobs:
           npm ci
           npm test
           npm run build:web
+          npm run typecheck:studio
+          npm run test:studio
+          npm run build:studio
       - name: Verify Spring Boot with MySQL and object storage
         env:
           ECHO_TEST_FFMPEG: /usr/bin/ffmpeg
@@ -83,6 +95,7 @@ jobs:
           JAVA_TRANSCRIPTION_MODE: mock
           JAVA_COMPARISON_MODE: rules
         run: |
+          cp -R product/dist/studio product/dist/web/studio
           export JAVA_DB_PASSWORD="$(openssl rand -hex 24)"
           export JAVA_STORAGE_ACCESS_KEY="$(openssl rand -hex 12)"
           export JAVA_STORAGE_SECRET_KEY="$(openssl rand -hex 24)"
@@ -91,21 +104,30 @@ jobs:
           trap 'if [[ -n ${api_pid:-} ]]; then kill "$api_pid" 2>/dev/null || true; fi; "${compose[@]}" down --volumes' EXIT
           (cd product && timeout 300s npx --no-install playwright install --with-deps chromium)
           "${compose[@]}" up --detach --wait --wait-timeout 90
-          java -jar server-java/target/training-room-api-1.2.3.jar \
-            "--spring.web.resources.static-locations=file:${PWD}/product/dist/web/" > "$RUNNER_TEMP/echo-java.log" 2>&1 &
-          api_pid=$!
-          if ! curl --fail --silent --retry 25 --retry-connrefused --retry-delay 1 \
-            --max-time 3 "$ECHO_PRODUCT_ORIGIN/health/live"; then
-            tail -n 80 "$RUNNER_TEMP/echo-java.log"
-            exit 1
-          fi
+          start_api() {
+            STUDIO_ROOT_ENABLED="$1" java -jar server-java/target/training-room-api-2.1.1.jar \
+              "--spring.web.resources.static-locations=file:${PWD}/product/dist/web/" > "$RUNNER_TEMP/echo-java.log" 2>&1 &
+            api_pid=$!
+            if ! curl --fail --silent --retry 25 --retry-connrefused --retry-delay 1 \
+              --max-time 3 "$ECHO_PRODUCT_ORIGIN/health/live"; then
+              tail -n 80 "$RUNNER_TEMP/echo-java.log"
+              exit 1
+            fi
+          }
+          start_api false
           (
             cd product
             node tests/java-lobby.browser.mjs
             node tests/comparison-version.browser.mjs
             node tests/java-modes.browser.mjs
             node tests/solo-practice.browser.mjs
+            ECHO_EXPECT_PRACTICE_UNAVAILABLE=1 node tests/studio-lobby.browser.mjs
+            node tests/studio-rounds.browser.mjs
           )
+          kill "$api_pid"
+          wait "$api_pid" || true
+          start_api true
+          (cd product && ECHO_STUDIO_AT_ROOT=1 node tests/studio-shell.browser.mjs)
       - name: Build the Linux release image
         run: |
           docker build --file server-java/Dockerfile --tag echo-java:ci \

@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import { loginWithNickname } from './helpers/nickname.mjs';
 
 const origin = process.env.ECHO_PRODUCT_ORIGIN ?? 'http://127.0.0.1:3100';
+const studio = process.env.ECHO_STUDIO === '1';
 const executablePath = process.env.BROWSER_EXECUTABLE ?? (process.platform === 'win32'
   ? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' : undefined);
 const browser = await chromium.launch({
@@ -48,7 +49,7 @@ try {
     if (parts[5] === 'round-feedback') {
       assert.equal(request.method(), 'POST');
       assert.deepEqual(request.postDataJSON(), { retellTags: ['遗漏重要信息', '理解不到位', '语意被误解'],
-        expressionTags: ['我表达不清', '我记不清', '我有点紧张'], accuratePointIds: [item.id], note: '需要核对午饭条件' });
+        listenerSelfTags: ['我表达不清', '我记不清', '我有点紧张'], accuratePointIds: [item.id], note: '需要核对午饭条件' });
       return route.fulfill({ json: { status: 'ready', suggestions: {
         listener: { text: '复述时说清午饭成立的条件。', evidenceId: item.id, provider: 'ark' },
       } } });
@@ -64,12 +65,19 @@ try {
           comparison: { total: 3, complete: 1, accurate: 1, issues: [item, missing], rows: [unchecked, item, missing] } } });
   });
 
-  await page.goto(origin);
-  await loginWithNickname(page, '单人录音验收');
-  assert.deepEqual(await page.locator('.modes button strong').allTextContents(),
-    ['单人练习', '异步留言练', '双人同步练', '双座位自练']);
-  assert.deepEqual(await page.locator('.modes .mode-devices').allTextContents(), ['两台手机', '一台手机']);
-  await page.getByRole('button', { name: /^单人练习/ }).click();
+  await page.goto(studio ? origin + '/studio/?page=create' : origin);
+  if (studio) {
+    await page.getByRole('textbox', { name: '昵称', exact: true }).fill('单人录音验收');
+    await button('登录并继续').click();
+    await page.getByRole('radio', { name: /^机器练习/ }).check();
+    await button('选择练习素材').click();
+  } else {
+    await loginWithNickname(page, '单人录音验收');
+    assert.deepEqual(await page.locator('.modes button strong').allTextContents(),
+      ['单人练习', '异步留言练', '双人同步练', '双座位自练']);
+    assert.deepEqual(await page.locator('.modes .mode-devices').allTextContents(), ['两台手机', '一台手机']);
+    await page.getByRole('button', { name: /^单人练习/ }).click();
+  }
   await heading('录音主题').waitFor();
   assert.deepEqual(await page.getByRole('group', { name: '录音主题' }).getByRole('button').allTextContents(),
     ['家庭日常', '校园生活', '疾病与需求', '工作需求', '兴趣爱好', '自定义填写']);
@@ -103,15 +111,15 @@ try {
   await page.locator('.solo-pair dd').filter({ hasText: item.retell }).waitFor();
   assert.equal(await page.getByText(/示例复述/).count(), 0);
   await button('确认').click();
-  await heading('整轮标注').waitFor();
+  await heading('复述者澄清').waitFor();
   await page.getByText(transcript, { exact: true }).waitFor();
   assert.equal(await page.locator('.round-recordings audio').count(), 2);
   assert.equal(await page.getByLabel('结论', { exact: true }).count(), 0);
   await page.getByRole('group', { name: '准确复述的要点（可多选）' }).getByLabel(item.original).check();
   await page.getByLabel('遗漏重要信息', { exact: true }).check();
   await page.getByLabel('理解不到位', { exact: true }).check();
-  await page.getByRole('group', { name: '给复述者贴的标签（表达者评价复述方）' }).getByLabel('语意被误解').check();
-  await page.getByLabel('我表达不清', { exact: true }).check();
+  await page.getByRole('group', { name: '核对复述偏差' }).getByLabel('语意被误解').check();
+  await page.getByRole('group', { name: '复述者给自己贴标签' }).getByLabel('我表达不清').check();
   await page.getByLabel('我记不清', { exact: true }).check();
   await page.getByLabel('我有点紧张', { exact: true }).check();
   await page.getByLabel('补充澄清（选填）').fill('需要核对午饭条件');
@@ -131,7 +139,7 @@ try {
   await details.getByText('复述转写原句：未找到对应句子', { exact: true }).waitFor();
   assert.equal(await page.locator('.report-media audio[controls]').count(), 2);
   await button('结束并关闭训练室').click();
-  await heading('选择练法').waitFor();
+  await heading(studio ? '训练' : '选择练法').waitFor();
   assert.deepEqual(errors, []);
   console.log('solo real-recording browser contract passed');
 } finally {

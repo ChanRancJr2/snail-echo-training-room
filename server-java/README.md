@@ -1,4 +1,4 @@
-# 蜗牛回声训练室 V1.2.3
+# 蜗牛回声训练室 V2.1.1
 
 Vue 与 Spring Boot 的本地验收入口是 [http://localhost:3121/](http://localhost:3121/)。首页提供单人练习、异步留言练、双人同步练和双座位自练。
 
@@ -7,7 +7,7 @@ Vue 与 Spring Boot 的本地验收入口是 [http://localhost:3121/](http://loc
 - 异步留言练允许表达者直接开局。复述者提前加入时看到等待提示，表达者确认要点后才能打开留言并访问录音。
 - 单人练习的玩家担任复述者，表达录音来自素材库。确认同意转写并上传后，服务端以该素材对应的原文和本轮复述录音的实际转写逐条对照。只有成功分析后才可查看及归档成绩。录音转写临时对象在任务结束后清理，服务器按会话归档摘要，素材库候选另行授权。
 
-## V1.2.3 四种玩法
+## V1.2.4 四种玩法
 
 | 玩法 | 开始与复述 | 核对、报告与下一轮 |
 | --- | --- | --- |
@@ -125,11 +125,11 @@ node tests/solo-practice.browser.mjs
 
 [方舟 Chat Completions API](https://docs.volcengine.com/docs/ark/chat-api?lang=zh) · [方舟结构化输出](https://docs.volcengine.com/docs/ark/structured-output-beta?lang=zh)
 
-## V1.2.3 上线阶段
+## V2.1.1 上线阶段
 
 | 阶段 | 完成条件 |
 | --- | --- |
-| 冻结版本 | 以本页四种玩法作为 V1.2.3 验收基线。Maven 版本为 1.2.3。将经过本地验收的发布分支推送到 GitHub，通过 PR 审查并保留可追溯提交。 |
+| 冻结版本 | 以本页四种玩法作为验收基线。Maven 版本为 2.1.1。将经过本地验收的发布分支推送到 GitHub，通过 PR 审查并保留可追溯提交。 |
 | CI 与镜像 | 本地覆盖四种玩法的浏览器回归和镜像冷启动。GitHub Actions 执行 TypeScript 检查、项目测试、Maven verify 和 Linux 镜像构建。记录发布提交与镜像摘要，预发布和生产使用同一镜像。 |
 | VPS 预发布 | 用独立 Compose 项目、数据库和存储桶。验证 HTTPS、跨设备邀请、iOS Safari 和 Android Chrome 的麦克风、录音与回放、真实转写与语义对照，以及四种玩法完整流程。 |
 | 数据和恢复 | 备份旧数据库、对象存储和加密密钥并验证恢复。确认上线是使用独立的 Java 数据库，还是需要迁移旧版历史记录。演练镜像回滚和必要时恢复数据库。 |
@@ -145,7 +145,7 @@ node tests/solo-practice.browser.mjs
 从仓库根目录构建同源的 H5 与 Java 应用。镜像首页提供四种玩法。
 
 ```sh
-docker build -f server-java/Dockerfile -t echo-java:1.2.3 .
+docker build -f server-java/Dockerfile -t echo-java:2.1.1 .
 docker compose --env-file /path/to/java-runtime.env -f server-java/compose.release.yml config --quiet
 docker compose --env-file /path/to/java-runtime.env -f server-java/compose.release.yml up -d --wait
 ```

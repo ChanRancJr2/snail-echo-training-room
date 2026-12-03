@@ -143,7 +143,8 @@ final class ArkComparison implements AutoCloseable {
         if (evidence.isEmpty()) return Map.of();
         var input = new HashMap<String, Object>(Map.of("roles", roles, "confirmedDifferences", evidence));
         if (feedback != null) input.put("wholeRoundLabels",
-                Map.of("retellTags", feedback.retellTags(), "expressionTags", feedback.expressionTags()));
+                Map.of("retellTags", feedback.retellTags(), "expressionTags", feedback.expressionTags(),
+                        "listenerSelfTags", feedback.listenerSelfTags() == null ? List.of() : feedback.listenerSelfTags()));
         var answer = request(REWRITE_INSTRUCTIONS, input);
         var suggestions = answer.path("suggestions");
         if (!answer.isObject() || answer.size() != 1 || !suggestions.isArray() || suggestions.size() > roles.size()) {

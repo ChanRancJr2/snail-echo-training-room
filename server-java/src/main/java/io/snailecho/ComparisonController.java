@@ -41,9 +41,10 @@ class ComparisonController {
 
     record Version(@NotNull @Min(1) Long expectedVersion) {}
     record WholeLabels(@NotNull @Min(1) Long expectedVersion, @NotNull @Size(max = 7) List<String> retellTags,
-                       @NotNull @Size(max = 5) List<String> expressionTags,
+                       @Size(max = 5) List<String> expressionTags,
                        @Size(max = 12) List<@NotNull UUID> accuratePointIds) {}
-    record WholeNote(@NotNull @Min(1) Long expectedVersion, @NotNull @Size(max = 500) String note) {}
+    record WholeNote(@NotNull @Min(1) Long expectedVersion, @NotNull @Size(max = 500) String note,
+                     @Size(max = 4) List<String> listenerSelfTags) {}
     record Issue(@NotNull @Min(1) Long expectedVersion, @NotNull UUID issueId) {}
     record Note(@NotNull @Min(1) Long expectedVersion, @NotNull UUID issueId, @NotBlank @Size(max = 500) String note) {}
     record Observation(@NotNull @Min(1) Long expectedVersion, @NotNull UUID issueId,
@@ -76,7 +77,7 @@ class ComparisonController {
             @RequestHeader(value = "Origin", required = false) String from,
             @CookieValue(value = SESSION, required = false) String cookie) {
         return service.labelWholeRound(roundId.toString(), actor(from, cookie), command.expectedVersion(),
-                command.retellTags(), command.expressionTags(), command.accuratePointIds() == null ? null :
+                command.retellTags(), command.accuratePointIds() == null ? null :
                         command.accuratePointIds().stream().map(UUID::toString).toList());
     }
 
@@ -84,7 +85,8 @@ class ComparisonController {
     ComparisonService.Updated wholeClarification(@PathVariable UUID roundId, @Valid @RequestBody WholeNote command,
             @RequestHeader(value = "Origin", required = false) String from,
             @CookieValue(value = SESSION, required = false) String cookie) {
-        return service.clarifyWholeRound(roundId.toString(), actor(from, cookie), command.expectedVersion(), command.note());
+        return service.clarifyWholeRound(roundId.toString(), actor(from, cookie), command.expectedVersion(),
+                command.note(), command.listenerSelfTags());
     }
 
     @PostMapping("/review/open-round-review")

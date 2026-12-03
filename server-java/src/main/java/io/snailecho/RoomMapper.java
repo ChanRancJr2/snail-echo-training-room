@@ -8,7 +8,8 @@ import org.apache.ibatis.annotations.*;
 @Mapper
 interface RoomMapper {
     record Room(String id, String ownerId, String status, int durationSeconds, String retellStyle,
-                String topic, long version, String mode, String teenNickname, String teenRole) {}
+                String topic, long version, String mode, String teenNickname, String teenRole,
+                String visibility, String initialVisibility) {}
     record Member(String id, String sessionId, String nickname, String role, boolean ready, String invitationId) {}
     record Invite(String id, String roomId, String role, String passwordHash, Instant expiresAt, int maxUses, int useCount) {}
     record Round(String id, int sequenceNo, String stage, Instant deadlineAt, long version,
@@ -31,6 +32,21 @@ interface RoomMapper {
 
     String RECORDING_GRACE_CUTOFF = "TIMESTAMPADD(SECOND, -30, CURRENT_TIMESTAMP(6))";
 
+    String PUBLIC_SEAT_AVAILABLE = """
+        r.visibility = 'public' AND r.mode IN ('sync', 'async')
+        AND (r.status = 'WAITING' OR (r.mode = 'async' AND r.status = 'ACTIVE'
+            AND (SELECT q.stage FROM rounds q WHERE q.room_id = r.id ORDER BY q.sequence_no DESC LIMIT 1)
+                IN ('TASK', 'SPEAKER_RECORDING', 'KEYPOINT_CONFIRM', 'ASYNC_PENDING')))
+        AND EXISTS (SELECT 1 FROM anonymous_sessions s WHERE s.id = r.owner_id AND s.expires_at > CURRENT_TIMESTAMP(6))
+        AND EXISTS (SELECT 1 FROM room_members m JOIN anonymous_sessions s ON s.id = m.session_id
+            WHERE m.room_id = r.id AND m.role = 'speaker' AND s.expires_at > CURRENT_TIMESTAMP(6))
+        AND NOT EXISTS (SELECT 1 FROM room_members m JOIN anonymous_sessions s ON s.id = m.session_id
+            WHERE m.room_id = r.id AND m.role = 'listener' AND s.expires_at > CURRENT_TIMESTAMP(6))
+        """;
+
+    @Select("SELECT EXISTS (SELECT 1 FROM rooms r WHERE r.id = #{id} AND " + PUBLIC_SEAT_AVAILABLE + ")")
+    boolean hasPublicSeat(String id);
+
     @Insert("""
         INSERT INTO anonymous_sessions (id, token_hash, nickname, expires_at, named)
         VALUES (#{s.id}, #{hash}, #{s.nickname}, #{s.expiresAt}, #{s.named})
@@ -52,7 +68,8 @@ interface RoomMapper {
     @Select("SELECT id FROM anonymous_sessions WHERE id = #{id} AND expires_at > CURRENT_TIMESTAMP(6) FOR UPDATE")
     String lockSession(String id);
 
-    String ROOM_COLUMNS = "id, owner_id, status, duration_seconds, retell_style, topic, version, mode, teen_nickname, teen_role";
+    String ROOM_COLUMNS = "id, owner_id, status, duration_seconds, retell_style, topic, version, mode, teen_nickname, teen_role, "
+            + "visibility, initial_visibility";
     String ROUND_COLUMNS = "id, sequence_no, stage, deadline_at, version, speaker_session_id, listener_session_id, "
             + "speaker_audio_id, listener_audio_id, terminal_reason, teen_role";
 
@@ -66,12 +83,18 @@ interface RoomMapper {
     Room createdRoom(@Param("owner") String owner, @Param("key") String key);
 
     @Insert("""
-        INSERT INTO rooms (id, owner_id, create_key, duration_seconds, retell_style, topic, mode, teen_nickname, teen_role)
-        VALUES (#{id}, #{owner}, #{key}, #{seconds}, #{style}, #{topic}, #{mode}, #{nickname}, #{teenRole})
+        INSERT INTO rooms (id, owner_id, create_key, duration_seconds, retell_style, topic, mode, teen_nickname, teen_role,
+                           visibility, initial_visibility, created_at)
+        VALUES (#{id}, #{owner}, #{key}, #{seconds}, #{style}, #{topic}, #{mode}, #{nickname}, #{teenRole},
+                #{visibility}, #{visibility}, CURRENT_TIMESTAMP(6))
         """)
     void insertRoom(@Param("id") String id, @Param("owner") String owner, @Param("key") String key,
                     @Param("seconds") int seconds, @Param("style") String style, @Param("topic") String topic,
-                    @Param("mode") String mode, @Param("nickname") String nickname, @Param("teenRole") String teenRole);
+                    @Param("mode") String mode, @Param("nickname") String nickname, @Param("teenRole") String teenRole,
+                    @Param("visibility") String visibility);
+
+    @Update("UPDATE rooms SET visibility = #{visibility}, version = version + 1 WHERE id = #{id}")
+    void setVisibility(@Param("id") String id, @Param("visibility") String visibility);
 
     @Select("""
         SELECT m.id, m.session_id, s.nickname, m.role, m.ready, m.invitation_id
@@ -191,7 +214,7 @@ interface RoomMapper {
     void revokeInvites(String id);
 
     @Update("""
-        UPDATE rounds SET stage = 'ARCHIVED', deadline_at = NULL, version = version + 1
+        UPDATE rounds SET stage = 'ARCHIVED', archived_at = CURRENT_TIMESTAMP(6), deadline_at = NULL, version = version + 1
         WHERE id = #{id} AND version = #{version} AND stage = 'ADVICE'
         """)
     int archive(@Param("id") String id, @Param("version") long version);

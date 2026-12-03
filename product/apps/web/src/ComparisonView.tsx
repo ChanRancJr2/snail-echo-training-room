@@ -3,7 +3,7 @@ import { boundedFetch as fetch, type PracticeAdvice } from './client.ts';
 import { AudioPlayer } from './AudioPlayer.tsx';
 import { MaterialConsentButton } from './MaterialConsentButton.tsx';
 import { nextPractice } from './flow.ts';
-import { AccuratePointFields, RoundLabelFields, emptyLabels, feedbackSummary, type RoundFeedback, type RoundLabels } from './RoundFeedback.tsx';
+import { AccuratePointFields, RoundLabelFields, feedbackSummary, listenerSelfLabel, type RoundFeedback } from './RoundFeedback.tsx';
 import { PointReviewReport, missingReview, reviewTitle, unselectedTitle } from './PointReviewReport.tsx';
 import { correspondingRetell, summarizePointReview } from './round-report.ts';
 
@@ -30,10 +30,11 @@ export const ComparisonView = defineComponent((props: ComparisonProps) => {
   const speakerAudio = ref<HTMLAudioElement | null>(null);
   const listenerAudio = ref<HTMLAudioElement | null>(null);
   const draftChoices = ref<Record<string, { tag: string; resolution: Resolution }>>({});
-  const roundLabels = ref<RoundLabels | null>(null);
+  const speakerTags = ref<string[] | null>(null);
+  const listenerTags = ref<string[] | null>(null);
   const accuratePointIds = ref<string[]>([]);
   const clarification = ref<string | null>(null);
-  const savedClarification = ref<string | null>(null);
+  const savedClarification = ref<{ note: string; listenerSelfTags: string[] } | null>(null);
 
   function reportAudio(audioId: string, seat: 'speaker' | 'listener', audioRef: Ref<HTMLAudioElement | null>) {
     const { roundId, role, solo } = props;
@@ -163,9 +164,13 @@ export const ComparisonView = defineComponent((props: ComparisonProps) => {
       const reviewing = role === 'speaker';
       const clarifying = role === 'listener';
       const prior = result.wholeRoundFeedback;
-      const labels = roundLabels.value ?? (prior ? { retellTags: prior.retellTags, expressionTags: prior.expressionTags } : emptyLabels());
-      const savedNote = savedClarification.value ?? prior?.note ?? '';
+      const labels = speakerTags.value ?? prior?.retellTags ?? [];
+      const savedNote = savedClarification.value?.note ?? prior?.note ?? '';
+      const savedTags = savedClarification.value?.listenerSelfTags ?? prior?.listenerSelfTags ?? [];
       const draftNote = clarification.value ?? savedNote;
+      const draftTags = listenerTags.value ?? savedTags;
+      const changed = draftNote.trim() !== savedNote || draftTags.length !== savedTags.length ||
+        draftTags.some(tag => !savedTags.includes(tag));
       return <section class="comparison-view">
         <div class="round-recordings">
           {(['speaker', 'listener'] as const).map(seat => {
@@ -180,22 +185,23 @@ export const ComparisonView = defineComponent((props: ComparisonProps) => {
             </section>;
           })}
         </div>
-        {reviewing && <form onSubmit={event => { event.preventDefault(); void send('round-labels', { ...labels, accuratePointIds: accuratePointIds.value }); }}>
+        {reviewing && <form onSubmit={event => { event.preventDefault(); void send('round-labels', { retellTags: labels, accuratePointIds: accuratePointIds.value }); }}>
           <AccuratePointFields points={result.issues} selected={accuratePointIds.value} disabled={busy}
             onChange={next => { accuratePointIds.value = next; }} />
-          <RoundLabelFields value={labels} disabled={busy} onChange={next => { roundLabels.value = next; }} />
+          <RoundLabelFields group="retellTags" value={labels} disabled={busy} onChange={next => { speakerTags.value = next; }} />
           <button type="submit" class="primary" disabled={busy}>{solo ? '提交标注，查看建议' : '提交标注'}</button>
         </form>}
         {clarifying && <form onSubmit={event => {
           event.preventDefault();
-          const note = draftNote.trim();
-          if (note !== savedNote) void send('round-clarification', { note }, () => { savedClarification.value = note; });
+          const payload = { note: draftNote.trim(), listenerSelfTags: draftTags };
+          if (solo || changed) void send('round-clarification', payload, () => { savedClarification.value = payload; });
         }}>
+          <RoundLabelFields group="listenerSelfTags" value={draftTags} disabled={busy} onChange={next => { listenerTags.value = next; }} />
           <label>补充澄清（选填）<textarea name="clarification" rows={4} maxlength={500} value={draftNote}
-            onInput={event => { clarification.value = (event.currentTarget as HTMLTextAreaElement).value; }} /></label>
-          <button type="submit" class="primary" disabled={busy || draftNote.trim() === savedNote}>保存澄清</button>
-          {savedClarification.value !== null && draftNote.trim() === savedNote && <p role="status">澄清已保存。</p>}
-          <p>表达者提交标注后，双方进入建议页，本轮保留已保存的澄清。</p>
+            disabled={busy} onInput={event => { clarification.value = (event.currentTarget as HTMLTextAreaElement).value; }} /></label>
+          <button type="submit" class="primary" disabled={busy || (!solo && !changed)}>{solo ? '保存并交棒给表达者' : '保存澄清'}</button>
+          {savedClarification.value !== null && !changed && <p role="status">澄清已保存。</p>}
+          {!solo && <p>表达者提交标注后，双方进入建议页，本轮保留已保存的标签和澄清。</p>}
         </form>}
         {error && <p role="alert" class="error-text">{error}</p>}
       </section>;
@@ -220,8 +226,9 @@ export const ComparisonView = defineComponent((props: ComparisonProps) => {
       const exportLines = ['回声训练室 · 本轮报告', ...(seats ?? []), reviewTitle,
         review ? `准确度：${review.accurate} / ${review.total}` : missingReview];
       if (!anonymous && feedback) {
-        exportLines.push(`给复述者贴的标签：${feedback.retellTags.join('、') || '无标注'}`,
-          `表达者自我评价：${feedback.expressionTags.join('、') || '无标注'}`);
+        exportLines.push(`给复述者贴的标签：${feedback.retellTags.join('、') || '无标注'}`);
+        if (feedback.listenerSelfTags != null) exportLines.push(`${listenerSelfLabel}：${feedback.listenerSelfTags.join('、') || '无标注'}`);
+        if (feedback.expressionTags?.length) exportLines.push(`表达者自我评价（旧版）：${feedback.expressionTags.join('、')}`);
         if (feedback.note) exportLines.push(`澄清：${feedback.note}`);
       }
       if (!anonymous && review?.unselected.length) {
@@ -318,7 +325,7 @@ export const ComparisonView = defineComponent((props: ComparisonProps) => {
         </>}
       </article>)}
       {isComparison && role === 'speaker' && <button class="primary" disabled={busy} onClick={() => {
-        if (javaBackend && !solo) void send('open-round-review', {});
+        if (javaBackend) void send('open-round-review', {});
         else onLabeling?.();
       }}>{javaBackend ? '开始整轮标注' : compactReview ? '请逐条标注' : '请表达者逐条标注'}</button>}
       {isComparison && role === 'listener' && <p role="status">等待表达者提交标注。</p>}

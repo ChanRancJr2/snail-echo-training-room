@@ -35,12 +35,13 @@ class SoloPracticeAnalysis {
     private final ObjectMapper json;
     private final SoloPracticeScoring scoring;
     private final CoachingAdvice coaching;
+    private final StudioPracticeRoomService practiceRooms;
     private final Optional<S3AudioStorage> storage;
     private final Optional<FfmpegAudio> converter;
     private final Optional<VolcFileAsr> speech;
 
     record View(String status, String source, String transcript, SoloPracticeScoring.Comparison comparison,
-                String provider, String failure) {}
+                String provider, String failure, WholeRoundFeedback feedback) {}
     private record Job(String id, String owner, String material, int duration, String status,
                        byte[] transcript, byte[] result, String audioKey, boolean submitted, String providerTask,
                        String failure, Instant created, byte[] wholeRoundFeedback) {}
@@ -48,7 +49,8 @@ class SoloPracticeAnalysis {
     private record Lease(Job job, String token) {}
 
     SoloPracticeAnalysis(JdbcTemplate db, PlatformTransactionManager transactions, TextVault vault, ObjectMapper json,
-            SoloPracticeScoring scoring, CoachingAdvice coaching, Optional<S3AudioStorage> storage, Optional<FfmpegAudio> converter,
+            SoloPracticeScoring scoring, CoachingAdvice coaching, StudioPracticeRoomService practiceRooms,
+            Optional<S3AudioStorage> storage, Optional<FfmpegAudio> converter,
             Optional<VolcFileAsr> speech) {
         this.db = db;
         this.tx = new TransactionTemplate(transactions);
@@ -57,6 +59,7 @@ class SoloPracticeAnalysis {
         this.json = json;
         this.scoring = scoring;
         this.coaching = coaching;
+        this.practiceRooms = practiceRooms;
         this.storage = storage;
         this.converter = converter;
         this.speech = speech;
@@ -64,6 +67,7 @@ class SoloPracticeAnalysis {
 
     void submitAudio(String id, String owner, String material, int duration, MultipartFile file) {
         validate(material, duration);
+        practiceRooms.checkAudio(id, owner, material, duration, false);
         if (alreadyExists(id, owner, material, duration)) return;
         if (converter.isEmpty() || speech.isEmpty() || storage.isEmpty()) throw new ApiFailure(503, "SOLO_ASR_UNAVAILABLE");
         String mime = AudioFormat.mime(file.getContentType());
@@ -111,6 +115,7 @@ class SoloPracticeAnalysis {
     private boolean insert(String id, String owner, String material, int duration, String key) {
         return Boolean.TRUE.equals(tx.execute(ignored -> {
             db.queryForObject("SELECT id FROM anonymous_sessions WHERE id=? FOR UPDATE", String.class, owner);
+            practiceRooms.checkAudio(id, owner, material, duration, true);
             if (alreadyExists(id, owner, material, duration)) return false;
             Integer active = db.queryForObject("SELECT COUNT(*) FROM solo_analysis WHERE session_id=? AND status='pending'",
                     Integer.class, owner);
@@ -122,16 +127,17 @@ class SoloPracticeAnalysis {
             if (inserted == 0 && !alreadyExists(id, owner, material, duration)) {
                 throw new ApiFailure(503, "SOLO_PROCESSING_UNAVAILABLE");
             }
+            if (inserted == 1) practiceRooms.markSubmitted(id);
             return inserted == 1;
         }));
     }
 
     View view(String id, String owner) {
         var job = owned(id, owner);
-        if (!"ready".equals(job.status())) return new View(job.status(), "asr", null, null, null, job.failure());
+        if (!"ready".equals(job.status())) return new View(job.status(), "asr", null, null, null, job.failure(), null);
         var result = result(job);
         return new View("ready", "asr", vault.open("solo-text:" + id, job.transcript()),
-                result.comparison(), result.provider(), null);
+                result.comparison(), result.provider(), null, archivedFeedback(id, job.wholeRoundFeedback()));
     }
 
     CoachingAdvice.View submitReview(String id, String owner, List<ReviewChoice> choices) {
@@ -152,8 +158,12 @@ class SoloPracticeAnalysis {
         var evidence = issues.stream().filter(issue -> !"ai_error".equals(resolved.get(issue.id())))
                 .map(issue -> new ArkComparison.CoachingEvidence(issue.id(), issue.original(), issue.retell(), resolved.get(issue.id())))
                 .toList();
-        coaching.enqueue("solo:" + id, evidence, List.of("listener"));
-        return coaching.view("solo:" + id);
+        return tx.execute(ignored -> {
+            checkReviewAttempt(id, owner);
+            readyForWriting(id, owner);
+            coaching.enqueue("solo:" + id, evidence, List.of("listener"));
+            return coaching.view("solo:" + id);
+        });
     }
 
     CoachingAdvice.View advice(String id, String owner) {
@@ -172,13 +182,28 @@ class SoloPracticeAnalysis {
         var evidence = comparison.issues().stream()
                 .map(issue -> new ArkComparison.CoachingEvidence(issue.id(), issue.original(), issue.retell(), "system_detected"))
                 .toList();
-        var archiveFeedback = new WholeRoundFeedback(feedback.retellTags(), feedback.expressionTags(), "", feedback.accuratePointIds());
+        var archiveFeedback = new WholeRoundFeedback(feedback.retellTags(), feedback.expressionTags(), "",
+                feedback.accuratePointIds(), feedback.listenerSelfTags());
         return tx.execute(ignored -> {
+            checkReviewAttempt(id, owner);
+            readyForWriting(id, owner);
             db.update("UPDATE solo_analysis SET whole_round_feedback=? WHERE id=? AND whole_round_feedback IS NULL",
                     sealFeedback(id, archiveFeedback), id);
             coaching.enqueue("solo:" + id, evidence, List.of("listener"), feedback);
             return coaching.view("solo:" + id);
         });
+    }
+
+    private void checkReviewAttempt(String id, String owner) {
+        var attempt = practiceRooms.checkAttempt(id, owner, true);
+        if (attempt != null && practiceRooms.archived(attempt.roomId())) throw new ApiFailure(409, "PRACTICE_ALREADY_ARCHIVED");
+    }
+
+    private Job readyForWriting(String id, String owner) {
+        var job = db.query("SELECT * FROM solo_analysis WHERE id=? AND session_id=? FOR UPDATE", SoloPracticeAnalysis::map,
+                id, owner).stream().findFirst().orElseThrow(SoloPracticeAnalysis::missing);
+        if (!"ready".equals(job.status())) throw new ApiFailure(409, "SOLO_NOT_READY");
+        return job;
     }
 
     private byte[] sealFeedback(String id, WholeRoundFeedback feedback) {
@@ -189,16 +214,46 @@ class SoloPracticeAnalysis {
         }
     }
 
+    WholeRoundFeedback archivedFeedback(String id, byte[] ciphertext) {
+        if (ciphertext == null) return null;
+        try {
+            return json.readValue(vault.open("solo-feedback:" + id, ciphertext), WholeRoundFeedback.class);
+        } catch (JsonProcessingException error) {
+            throw new UncheckedIOException(error);
+        }
+    }
+
     void archive(String id, String owner, boolean accepted) {
-        var job = owned(id, owner);
-        if (!"ready".equals(job.status())) throw new ApiFailure(409, "SOLO_NOT_READY");
-        var scores = result(job).comparison();
-        db.update("""
-            INSERT INTO single_practice_reports
-              (session_id, id, material_id, duration_seconds, transcript_source, complete, accurate, total, accepted, whole_round_feedback)
-            VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id
-            """, owner, id, job.material(), job.duration(), "asr", scores.complete(), scores.accurate(),
-                scores.total(), accepted, job.wholeRoundFeedback());
+        tx.executeWithoutResult(ignored -> {
+            db.queryForObject("SELECT id FROM anonymous_sessions WHERE id=? FOR UPDATE", String.class, owner);
+            var attempt = practiceRooms.checkAttempt(id, owner, true);
+            if (attempt != null && practiceRooms.archived(attempt.roomId())) return;
+            var job = readyForWriting(id, owner);
+            var outcome = result(job);
+            var scores = outcome.comparison();
+            if (attempt != null) saveStudioProjection(attempt, job, outcome, accepted);
+            db.update("""
+                INSERT INTO single_practice_reports
+                  (session_id, id, material_id, duration_seconds, transcript_source, complete, accurate, total, accepted, whole_round_feedback)
+                VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id
+                """, owner, id, job.material(), job.duration(), "asr", scores.complete(), scores.accurate(),
+                    scores.total(), accepted, job.wholeRoundFeedback());
+        });
+    }
+
+    private void saveStudioProjection(StudioPracticeRoomService.Binding attempt, Job job,
+                                      SoloPracticeScoring.Outcome outcome, boolean accepted) {
+        var feedback = archivedFeedback(job.id(), job.wholeRoundFeedback());
+        if (feedback == null || feedback.accuratePointIds() == null) throw new ApiFailure(409, "PRACTICE_FEEDBACK_REQUIRED");
+        var advice = coaching.view("solo:" + job.id());
+        var suggestion = advice == null ? null : advice.suggestions().get("listener");
+        if (suggestion == null) throw new ApiFailure(409, "PRACTICE_ADVICE_NOT_READY");
+        var points = outcome.comparison().rows().stream()
+                .map(item -> new StudioPracticeRoomService.Point(item.id(), item.original())).toList();
+        var report = new StudioPracticeRoomService.Report(job.id(), job.material(), scoring.material(job.material()).title(),
+                job.duration(), points, feedback.accuratePointIds(), outcome.provider(), suggestion.provider(), accepted,
+                feedback.retellTags(), feedback.listenerSelfTags(), Instant.now());
+        practiceRooms.archive(attempt.roomId(), report);
     }
 
     @Scheduled(fixedDelayString = "${echo.processing.solo-delay-ms:1000}",

@@ -1,5 +1,6 @@
 package io.snailecho;
 
+import java.time.Instant;
 import java.util.List;
 
 import org.apache.ibatis.annotations.Arg;
@@ -15,7 +16,8 @@ import org.apache.ibatis.type.BlobTypeHandler;
 interface ComparisonMapper {
     record Candidate(String id, String roomId, long version) {}
     record Progress(int attempts, boolean available, boolean timeForProvider, boolean expired) {}
-    record ReportDetails(String focus, String speaker, String listener, int hintLevel) {}
+    record ReportDetails(String focus, String speaker, String listener, int hintLevel,
+                         Instant archivedAt, Instant lastActivityAt, boolean replayUsed, boolean keywordsUsed) {}
     record StoredReview(byte[] ciphertext) {}
 
     @Select("""
@@ -104,10 +106,15 @@ interface ComparisonMapper {
         SELECT r.focus,
             CASE WHEN r.teen_role = 'speaker' THEN room.teen_nickname ELSE s.nickname END AS speaker,
             CASE WHEN r.teen_role = 'listener' THEN room.teen_nickname ELSE l.nickname END AS listener,
-            CASE WHEN r.keywords_used THEN 3 WHEN r.replay_used THEN 2 ELSE 1 END AS hint_level
+            CASE WHEN r.keywords_used THEN 3 WHEN r.replay_used THEN 2 ELSE 1 END AS hint_level,
+            r.archived_at, COALESCE(la.committed_at, sa.committed_at) AS last_activity_at,
+            r.replay_used, r.keywords_used
         FROM rounds r JOIN rooms room ON room.id = r.room_id
         JOIN anonymous_sessions s ON s.id = r.speaker_session_id
-        JOIN anonymous_sessions l ON l.id = r.listener_session_id WHERE r.id = #{id}
+        JOIN anonymous_sessions l ON l.id = r.listener_session_id
+        LEFT JOIN audio_assets la ON la.id = r.listener_audio_id
+        LEFT JOIN audio_assets sa ON sa.id = r.speaker_audio_id
+        WHERE r.id = #{id}
         """)
     ReportDetails report(String id);
 }

@@ -35,6 +35,9 @@ mybatis:
     local-cache-scope: STATEMENT
 echo:
   origin: ${JAVA_PUBLIC_ORIGIN:http://localhost:3100}
+  studio:
+    public-lobby: ${STUDIO_PUBLIC_LOBBY_ENABLED:true}
+    root: ${STUDIO_ROOT_ENABLED:false}
   storage:
     enabled: ${JAVA_STORAGE_ENABLED:false}
     endpoint: ${JAVA_STORAGE_ENDPOINT:}

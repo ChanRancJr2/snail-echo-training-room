@@ -1,11 +1,12 @@
 FROM node:24-bookworm-slim AS web
 WORKDIR /build
-COPY product/package.json product/package-lock.json ./
+COPY product/package.json product/package-lock.json product/tsconfig.json ./
 RUN npm ci
 COPY product/apps/web/ apps/web/
+COPY product/apps/studio/ apps/studio/
 COPY product/packages/core/src/ packages/core/src/
 ENV VITE_ECHO_TARGET=java
-RUN npm run build:web
+RUN npm run build:web && npm run build:studio
 
 # CI can seed this context with the repository used by the preceding Maven tests.
 FROM scratch AS maven-cache
@@ -17,6 +18,7 @@ COPY server-java/pom.xml ./
 COPY server-java/maven-settings.xml settings.xml
 COPY server-java/src/main/ src/main/
 COPY --from=web /build/dist/web/ src/main/resources/static/
+COPY --from=web /build/dist/studio/ src/main/resources/static/studio/
 COPY --from=web /build/apps/web/src/practice-materials.json src/main/resources/practice-materials.json
 RUN --mount=type=cache,from=maven-cache,target=/root/.m2/repository,sharing=locked \
     if [ "$MAVEN_OFFLINE" = true ]; then set -- --offline; else set --; fi; \

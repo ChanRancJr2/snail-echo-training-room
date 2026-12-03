@@ -36,7 +36,7 @@ try {
   }
 
   async function finish() {
-    await heading('整轮标注').waitFor();
+    await heading('复述者澄清').waitFor();
     assert.equal(await page.locator('.round-recordings audio').count(), 2);
     await page.getByLabel('遗漏重要信息', { exact: true }).check();
     await button('提交，查看改写建议').click();
