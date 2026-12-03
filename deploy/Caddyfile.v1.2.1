@@ -1,5 +1,7 @@
 # Proposed production routes. Apply only after the user's explicit approval.
 47.239.63.61.sslip.io {
+  @appDocuments path / /index.html /studio /studio/ /studio/index.html
+  header @appDocuments Cache-Control "no-cache"
   reverse_proxy 127.0.0.1:3102
 }
 s3.47.239.63.61.sslip.io {

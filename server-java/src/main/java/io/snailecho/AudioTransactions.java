@@ -93,7 +93,7 @@ class AudioTransactions {
         var asset = audio.byId(roundId, audioId);
         if (room == null || member == null || round == null || asset == null || asset.objectKey() == null) throw inaccessible();
         boolean participant = actor.equals(round.speakerSessionId()) || actor.equals(round.listenerSessionId());
-        if ("ARCHIVED".equals(round.stage()) && participant) return asset.objectKey();
+        if ("ARCHIVED".equals(round.stage()) && participant && !"observer".equals(member.role())) return asset.objectKey();
         if (!"ACTIVE".equals(room.status()) || !roundId.equals(rooms.latestRound(roomId).id())) throw inaccessible();
         boolean speakerAudio = "speaker".equals(asset.kind());
         boolean allowed = switch (round.stage()) {

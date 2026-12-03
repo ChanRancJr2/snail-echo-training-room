@@ -3,16 +3,15 @@ import { boundedFetch, newRequestId, type PracticeAdvice } from './client.ts';
 import { Recorder } from './Recorder.tsx';
 import { AudioPlayer } from './AudioPlayer.tsx';
 import { MaterialConsentButton } from './MaterialConsentButton.tsx';
-import { AccuratePointFields, RoundLabelFields, emptyLabels, feedbackSummary } from './RoundFeedback.tsx';
+import { AccuratePointFields, RoundLabelFields, feedbackSummary } from './RoundFeedback.tsx';
 import { PointReviewReport } from './PointReviewReport.tsx';
 import { summarizePointReview } from './round-report.ts';
 import { roundTopics } from './flow.ts';
 import { comparePractice, type PracticeComparisonItem } from './practice-comparison.ts';
 import materials from './practice-materials.json' with { type: 'json' };
-import './solo-practice.css';
 
 const durations = [[30, '30 秒'], [60, '1 分钟'], [120, '2 分钟'], [300, '5 分钟']] as const;
-const steps = ['单人练习', '先听，再用自己的话说', '先看差异', '整轮标注', '收下一条建议', '本轮报告'] as const;
+const steps = ['单人练习', '先听，再用自己的话说', '先看差异', '复述者澄清', '收下一条建议', '本轮报告'] as const;
 const javaBackend = import.meta.env.VITE_ECHO_TARGET === 'java';
 const localPreviewEnabled = import.meta.env.VITE_ECHO_LOCAL_PREVIEW === '1' &&
   ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
@@ -83,7 +82,8 @@ export const SoloPractice = defineComponent({
       const preview = localPreview.value;
       return preview?.kind === 'manual' ? preview.transcript : analysis.value?.transcript;
     });
-    const labels = ref(emptyLabels());
+    const retellTags = ref<string[]>([]);
+    const listenerSelfTags = ref<string[]>([]);
     const accuratePointIds = ref<string[]>([]);
     const note = ref('');
     const accepted = ref(false);
@@ -142,7 +142,8 @@ export const SoloPractice = defineComponent({
       manualTranscript.value = '';
       localPreview.value = null;
       attemptId = '';
-      labels.value = emptyLabels();
+      retellTags.value = [];
+      listenerSelfTags.value = [];
       accuratePointIds.value = [];
       note.value = '';
       retellRecording = audio;
@@ -250,7 +251,8 @@ export const SoloPractice = defineComponent({
       const path = `/api/practice/analysis/${finished.id}`;
       try {
         const submitted = await boundedFetch(path + '/round-feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...labels.value, accuratePointIds: accuratePointIds.value, note: note.value.trim() }), signal: controller.signal });
+          body: JSON.stringify({ retellTags: retellTags.value, listenerSelfTags: listenerSelfTags.value,
+            accuratePointIds: accuratePointIds.value, note: note.value.trim() }), signal: controller.signal });
         if (!submitted.ok) throw new Error();
         coaching.value = await submitted.json() as PracticeAdvice;
         if (controller.signal.aborted) return;
@@ -306,7 +308,8 @@ export const SoloPractice = defineComponent({
       analysisError.value = '';
       manualTranscript.value = '';
       localPreview.value = null;
-      labels.value = emptyLabels();
+      retellTags.value = [];
+      listenerSelfTags.value = [];
       accuratePointIds.value = [];
       note.value = '';
       accepted.value = false;
@@ -450,7 +453,10 @@ export const SoloPractice = defineComponent({
         </div>
         <AccuratePointFields points={result.value?.rows ?? []} selected={accuratePointIds.value} disabled={reviewBusy.value}
           onChange={value => { accuratePointIds.value = value; }} />
-        <RoundLabelFields value={labels.value} disabled={reviewBusy.value} onChange={value => { labels.value = value; }} />
+        <RoundLabelFields group="retellTags" legend="核对复述偏差" value={retellTags.value} disabled={reviewBusy.value}
+          onChange={value => { retellTags.value = value; }} />
+        <RoundLabelFields group="listenerSelfTags" value={listenerSelfTags.value} disabled={reviewBusy.value}
+          onChange={value => { listenerSelfTags.value = value; }} />
         <label>补充澄清（选填）<textarea name="clarification" rows={4} maxlength={500} value={note.value}
           onInput={event => { note.value = (event.currentTarget as HTMLTextAreaElement).value; }} /></label>
         {reviewError.value && <p role="alert">{reviewError.value}</p>}
@@ -498,7 +504,7 @@ export const SoloPractice = defineComponent({
               action: () => <MaterialConsentButton label="复述者录音" endpoint={`/api/practice/reports/${analysis.value?.id}/material-consent`} recording={recording} />,
             } : {})}
         </div>
-        {feedbackSummary({ ...labels.value, note: note.value.trim() })}
+        {feedbackSummary({ retellTags: retellTags.value, listenerSelfTags: listenerSelfTags.value, note: note.value.trim() })}
         <PointReviewReport review={review} transcript={transcript.value} />
         {!preview && <p><strong>{accepted.value ? '已接纳改写建议' : '本轮跳过改写建议'}</strong></p>}
         {accepted.value && <p>{coaching.value?.suggestions.listener?.text}</p>}

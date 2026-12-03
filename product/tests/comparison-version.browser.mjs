@@ -56,7 +56,7 @@ try {
     const response = page.waitForResponse(value => value.url().endsWith('/review/round-clarification'));
     await confirm.click();
     assert.equal((await response).status(), 200, 'confirmation must use the version belonging to the displayed comparison');
-    assert.deepEqual(mutations, [{ expectedVersion: currentVersion, note: '请核对条件' }]);
+    assert.deepEqual(mutations, [{ expectedVersion: currentVersion, note: '请核对条件', listenerSelfTags: [] }]);
     assert.ok(roomReads >= 2 && comparisonReads >= 2, 'a mismatched result refreshes the room and comparison before editing');
     assert.deepEqual(errors, []);
     await page.close();

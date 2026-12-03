@@ -131,7 +131,10 @@ class CoachingAdvice {
                 suggestion = speaker ? "每句话先说清一个主要意思，再单独说明时间和条件。"
                         : "复述后核对关键时间、条件和先后顺序。";
                 if (request.feedback() != null) {
-                    var tags = speaker ? request.feedback().expressionTags() : request.feedback().retellTags();
+                    var feedback = request.feedback();
+                    var tags = speaker ? feedback.expressionTags()
+                            : feedback.listenerSelfTags() != null && !feedback.listenerSelfTags().isEmpty()
+                            ? feedback.listenerSelfTags() : feedback.retellTags();
                     if (!tags.isEmpty()) suggestion = "本轮标记了「" + tags.getFirst() + "」。" + suggestion;
                 }
             } else {

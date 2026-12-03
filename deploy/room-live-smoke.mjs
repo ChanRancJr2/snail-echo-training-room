@@ -120,18 +120,19 @@ async function run(mode) {
     assert.ok(issues.length > 0, 'The retell fixture should omit the confirmed point');
     let labelVersion = reviewed.roundVersion;
     const clarification = '验收样本需要核对原表达的条件。';
-    if (!sameDevice) {
-      const opened = await post(`${round}/review/open-round-review`, speaker, { expectedVersion: labelVersion });
-      assert.equal(opened.stage, 'LISTENER_CLARIFICATION');
-      labelVersion = opened.version;
-      const saved = await post(`${round}/review/round-clarification`, listener, { expectedVersion: labelVersion, note: clarification });
-      assert.equal(saved.stage, 'LISTENER_CLARIFICATION');
-      assert.equal(saved.version, labelVersion);
-    }
+    const listenerSelfTags = ['我记不清', '我有点紧张'];
+    const opened = await post(`${round}/review/open-round-review`, speaker, { expectedVersion: labelVersion });
+    assert.equal(opened.stage, 'LISTENER_CLARIFICATION');
+    labelVersion = opened.version;
+    const saved = await post(`${round}/review/round-clarification`, listener, {
+      expectedVersion: labelVersion, note: clarification, listenerSelfTags,
+    });
+    assert.equal(saved.stage, sameDevice ? 'MUTUAL_CONFIRM' : 'LISTENER_CLARIFICATION');
+    assert.equal(saved.version, labelVersion + (sameDevice ? 1 : 0));
+    labelVersion = saved.version;
     const selected = comparison.issues.find(item => item.original === covered.text)?.id;
     assert.ok(selected, 'The confirmed point must appear in the review');
-    const labels = { expectedVersion: labelVersion, retellTags: ['遗漏重要信息', '语意被误解'],
-      expressionTags: ['我记不清', '我有点紧张'] };
+    const labels = { expectedVersion: labelVersion, retellTags: ['遗漏重要信息', '语意被误解'] };
     await post(`${round}/review/round-labels`, speaker, { ...labels, accuratePointIds: [randomUUID()] }, 400);
     const step = await post(`${round}/review/round-labels`, speaker, { ...labels, accuratePointIds: [selected] });
     assert.equal(step.stage, 'ADVICE');
@@ -152,10 +153,10 @@ async function run(mode) {
     if (mode === 'sync') assert.equal(archived.you.role, 'listener');
     const report = await get(`${round}/comparison`, listener);
     assert.equal(report.excluded, 0);
-    assert.equal(report.wholeRoundFeedback.note, sameDevice ? '' : clarification);
+    assert.equal(report.wholeRoundFeedback.note, clarification);
     assert.deepEqual(report.wholeRoundFeedback.accuratePointIds, [selected]);
     assert.deepEqual(report.wholeRoundFeedback.retellTags, labels.retellTags);
-    assert.deepEqual(report.wholeRoundFeedback.expressionTags, labels.expressionTags);
+    assert.deepEqual(report.wholeRoundFeedback.listenerSelfTags, listenerSelfTags);
     console.log(`${mode}: candidate extraction, file ASR, ${comparison.provider} comparison, role-scoped Ark coaching, and archive passed.`);
   } finally {
     if (room) await post(`${room}/leave`, speaker).catch(() => undefined);

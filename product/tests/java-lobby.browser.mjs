@@ -149,6 +149,9 @@ try {
         await host.getByRole('button', { name: '开始整轮标注' }).click();
         await host.getByRole('heading', { name: '表达者整轮标注' }).waitFor();
         await guest.getByRole('heading', { name: '复述者澄清' }).waitFor();
+        const selfLabels = guest.getByRole('group', { name: '复述者给自己贴标签' });
+        assert.equal(await host.getByRole('group', { name: '复述者给自己贴标签' }).count(), 0);
+        await selfLabels.getByLabel('我有点紧张').check();
         const initial = await (await guest.request.get(`${origin}/api/rounds/${snapshot.roundId}/comparison`)).json();
         await guest.getByLabel('补充澄清（选填）').fill('我想再核对聚餐前提');
         await guest.getByRole('button', { name: '保存澄清', exact: true }).click();
@@ -156,20 +159,22 @@ try {
         const saved = await (await guest.request.get(`${origin}/api/rounds/${snapshot.roundId}/comparison`)).json();
         assert.equal(saved.version, initial.version, 'saving a note must not invalidate the speaker’s form');
         assert.equal(saved.wholeRoundFeedback.note, '我想再核对聚餐前提');
+        assert.deepEqual(saved.wholeRoundFeedback.listenerSelfTags, ['我有点紧张']);
         await guest.reload();
         assert.equal(await guest.getByLabel('补充澄清（选填）').inputValue(), '我想再核对聚餐前提');
+        assert.ok(await selfLabels.getByLabel('我有点紧张').isChecked());
         const pointChoices = host.getByRole('group', { name: '准确复述的要点（可多选）' }).getByRole('checkbox');
         assert.equal(await pointChoices.count(), initial.issues.length);
         const selected = observer ? initial.issues.slice(0, 1) : [];
         if (selected.length) await pointChoices.first().check();
         await host.getByLabel('遗漏重要信息', { exact: true }).check();
         await host.getByLabel('理解不到位', { exact: true }).check();
-        await host.getByLabel('我表达不清', { exact: true }).check();
+        assert.equal(await host.getByLabel('我表达不清', { exact: true }).count(), 0);
         assert.equal(await guest.locator('.round-recordings audio').count(), 2);
         assert.equal(await guest.getByRole('button', { name: '确认这一条' }).count(), 0);
         const reviewed = await (await guest.request.get(`${origin}/api/rounds/${snapshot.roundId}/comparison`)).json();
         const denied = await host.request.post(`${origin}/api/rounds/${snapshot.roundId}/review/round-clarification`, {
-          headers: { Origin: origin }, data: { expectedVersion: reviewed.version, note: 'forbidden' },
+          headers: { Origin: origin }, data: { expectedVersion: reviewed.version, note: '', listenerSelfTags: ['我记不清'] },
         });
         assert.equal(denied.status(), 403);
         if (observer) {
@@ -182,6 +187,7 @@ try {
         await guest.getByRole('heading', { name: '给复述者的建议' }).waitFor();
         const submittedReview = await (await guest.request.get(`${origin}/api/rounds/${snapshot.roundId}/comparison`)).json();
         assert.deepEqual(submittedReview.wholeRoundFeedback.accuratePointIds, selected.map(point => point.id));
+        assert.deepEqual(submittedReview.wholeRoundFeedback.listenerSelfTags, ['我有点紧张']);
         assert.equal(await host.getByRole('heading', { name: '等待复述者澄清' }).count(), 0);
         if (observer) {
           await observer.getByRole('heading', { name: '给表达者的建议' }).waitFor();
@@ -202,6 +208,7 @@ try {
         await host.getByRole('button', { name: '归档本轮并查看报告' }).click();
         await guest.getByText('本轮报告已归档。').waitFor();
         await guest.getByText('澄清：我想再核对聚餐前提').waitFor();
+        await guest.getByText('复述者给自己贴标签：我有点紧张', { exact: true }).waitFor();
         await guest.getByRole('heading', { name: '表达者审核结果' }).waitFor();
         assert.equal(await guest.locator('.point-review-result strong').textContent(), `${selected.length} / ${initial.issues.length}`);
         assert.equal(await guest.locator('.comparison-grid').count(), 0);

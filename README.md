@@ -1,17 +1,18 @@
-# 蜗牛回声训练室 V1.2.3
+# 回声训练室 V2.1.1
 
 [打开训练室](https://47.239.63.61.sslip.io/) · [本地运行与部署](server-java/README.md) · [发布说明](deploy/README.md)
 
-Vue 3 + TypeScript 前端、Java 21 + Spring Boot 后端、MySQL 8.4 和私有 S3 兼容录音存储组成同源 HTTPS 全栈应用。发布镜像由 `server-java/Dockerfile` 构建。
+V2.1.1 在 React 版「回声训练室」界面中接入 V1.2.4 的训练流程。应用使用 Java 21、Spring Boot、MySQL 8.4 和私有 S3 兼容录音存储，发布镜像由 `server-java/Dockerfile` 构建。
 
-## 四种玩法
+## 创建训练室
 
 | 玩法 | 参与方式 |
 | --- | --- |
-| 双人同步练 | 独立会话通过邀请加入，表达与复述同步推进，可邀请观察者 |
-| 双座位自练 | 一人使用两个座位完成表达、复述和整轮标注 |
-| 异步留言练 | 表达者分享邀请；复述者依进入时机等待或打开留言 |
-| 单人练习 | 玩家始终为复述者，本人录音与素材库原录音进行分析 |
+| 双人练习 | 「立即开始」需要双方就绪后同步推进。「稍后开始」允许表达者先留言，复述者有空时再完成复述。 |
+| 双座位自练 | 一人使用两个座位完成表达、复述和整轮标注。 |
+| 机器练习 | 选择素材，听完后录下自己的复述并提交分析。 |
+
+双人房默认公开，可在创建时选为私密。公开房间可在首页「广场」发现和加入。
 
 火山录音识别处理实际提交的音频，方舟模型提取原文要点、对照复述并提供分角色建议。模型输出核验引用和结构，降级建议会注明来源。单人练习不会使用预置复述代替本人录音，也不接收前端传入的成绩。
 
@@ -21,7 +22,7 @@ Vue 3 + TypeScript 前端、Java 21 + Spring Boot 后端、MySQL 8.4 和私有 S
 
 ## 本地运行和验证
 
-按 [Java 部署说明](server-java/README.md) 配置环境、启动 MySQL 与私有对象存储，再运行 Spring Boot。前端使用 Vue；Node.js 用于前端构建及测试工具。
+按 [Java 部署说明](server-java/README.md) 配置环境、启动 MySQL 与私有对象存储，再运行 Spring Boot。使用 `npm run dev:studio` 启动 React 前端。发布镜像的 Studio 路径为 `/studio/`，生产配置启用 `STUDIO_ROOT_ENABLED=true` 后，根地址也进入 Studio。
 
 [CI 工作流](.github/workflows/v1.2-verify.yml) 验证类型检查、前端及共享测试、Java/MySQL/对象存储集成、四种玩法浏览器回归和 Linux 发布镜像。真实供应商脚本和用法见 [发布目录](deploy/README.md)。
 

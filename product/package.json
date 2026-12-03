@@ -22,7 +22,11 @@
     "start:api": "node dist/apps/api/src/main.js",
     "start:worker": "node dist/apps/api/src/worker.js",
     "db:migrate:built": "node dist/apps/api/src/migrate.js",
-    "build:web": "vite build --config apps/web/vite.config.ts"
+    "build:web": "vite build --config apps/web/vite.config.ts",
+    "dev:studio": "vite --config apps/studio/vite.config.ts",
+    "build:studio": "vite build --config apps/studio/vite.config.ts",
+    "typecheck:studio": "tsc --project apps/studio/tsconfig.json --noEmit",
+    "test:studio": "node --experimental-strip-types --test tests/studio-contract.test.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1168.0",
@@ -36,16 +40,22 @@
     "ioredis": "6.0.0",
     "jose": "6.2.17",
     "pg": "8.23.1",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
     "socket.io": "4.8.4",
     "vue": "3.5.45",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "4.2.2",
     "@types/node": "26.6.6",
     "@types/pg": "8.23.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "@types/socket.io-client": "1.4.36",
     "@vitejs/plugin-vue-jsx": "5.1.6",
     "playwright": "1.65.0",
+    "tailwindcss": "4.2.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
     "vite": "8.3.8"

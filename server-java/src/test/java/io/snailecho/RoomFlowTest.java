@@ -69,11 +69,41 @@ class RoomFlowTest {
     @Autowired ComparisonService comparisonService;
     @Autowired ComparisonWorker comparisonWorker;
     @Autowired SoloPracticeScoring soloScoring;
+    @Autowired StudioPracticeRoomService studioPracticeRooms;
     @Autowired CoachingAdvice coaching;
     @Autowired TextVault textVault;
     @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
 
     @BeforeAll static void dependencies() { Startables.deepStart(DATABASE, STORAGE).join(); }
+
+    @Test void lobbyDiscoveryDoesNotGrantAccessAndConcurrentJoinsShareOneSeat() throws Exception {
+        String host = session(), guest = session(), other = session();
+        var fields = new java.util.HashMap<String, Object>(Map.of("mode", "sync", "createKey", UUID.randomUUID().toString(),
+                "topic", "私密标题用于大厅测试", "visibility", "public"));
+        var created = post("/api/rooms", fields, host);
+        assertThat(created.statusCode()).isEqualTo(201);
+        var room = JSON.readTree(created.body()).path("state");
+        String id = room.path("id").asText();
+        String path = "/api/rooms/" + id;
+        var publicLobby = get("/api/studio/lobby?scope=public", guest);
+        assertThat(publicLobby.statusCode()).isEqualTo(200);
+        assertThat(publicLobby.body()).contains(id).doesNotContain("私密标题用于大厅测试");
+        assertThat(get(path, guest).statusCode()).isEqualTo(403);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> post(path + "/join-public", Map.of(), guest).statusCode());
+            var second = executor.submit(() -> post(path + "/join-public", Map.of(), other).statusCode());
+            assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder(200, 409);
+        }
+        assertThat(get("/api/studio/lobby?scope=public", session()).body()).doesNotContain(id);
+        var snapshot = JSON.readTree(get(path, host).body());
+        assertThat(post(path + "/visibility", Map.of("visibility", "private", "expectedVersion", snapshot.path("version").asLong()), host)
+                .statusCode()).isEqualTo(200);
+        assertThat(post(path + "/join-public", Map.of(), session()).statusCode()).isEqualTo(404);
+        assertThat(post("/api/rooms", fields, host).statusCode()).isEqualTo(200);
+        fields.put("visibility", "private");
+        assertThat(post("/api/rooms", fields, host).statusCode()).isEqualTo(409);
+    }
 
     @DynamicPropertySource static void settings(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", DATABASE::getJdbcUrl);
@@ -155,7 +185,17 @@ class RoomFlowTest {
     void soloAudioNormalizesThenUsesReturnedTranscriptAndRemovesTemporaryObject() throws Exception {
         String cookie = session();
         String owner = body(get("/api/me", cookie)).path("id").asText();
-        String id = UUID.randomUUID().toString();
+        var practiceFields = Map.of("createKey", UUID.randomUUID(), "materialId", "family", "durationSeconds", 30);
+        String studioPath = "/api/studio/practice-rooms";
+        var created = body(post(studioPath, practiceFields, cookie));
+        String practiceId = created.path("id").asText();
+        assertThat(created.path("status").asText()).isEqualTo("created");
+        assertThat(body(post(studioPath, practiceFields, cookie)).path("id").asText()).isEqualTo(practiceId);
+        assertThat(get(studioPath + "/" + practiceId, session()).statusCode()).isEqualTo(404);
+        var attempt = Map.of("attemptKey", UUID.randomUUID());
+        String attemptPath = studioPath + "/" + practiceId + "/attempts";
+        String id = body(post(attemptPath, attempt, cookie)).path("analysisId").asText();
+        assertThat(body(post(attemptPath, attempt, cookie)).path("analysisId").asText()).isEqualTo(id);
         String path = "/api/practice/analysis/" + id;
         var submittedUrl = new AtomicReference<URI>();
         var endpoint = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -170,7 +210,8 @@ class RoomFlowTest {
         try {
             var provider = new VolcFileAsr(HTTP, JSON, URI.create("http://127.0.0.1:" + endpoint.getAddress().getPort() + "/"),
                     "test-key", "test-resource", Duration.ofSeconds(4));
-            var voice = new SoloPracticeAnalysis(database, transactions, textVault, JSON, soloScoring, coaching, Optional.of(objectStorage),
+            var voice = new SoloPracticeAnalysis(database, transactions, textVault, JSON, soloScoring, coaching,
+                    studioPracticeRooms, Optional.of(objectStorage),
                     Optional.of(new FfmpegAudio(System.getenv("ECHO_TEST_FFMPEG"), Duration.ofSeconds(10))), Optional.of(provider));
             var recording = new org.springframework.mock.web.MockMultipartFile("recording", "sample.wav", "audio/wav", sampleWave((short) 40));
             voice.submitAudio(id, owner, "family", 30, recording);
@@ -195,7 +236,7 @@ class RoomFlowTest {
             assertThat(post(path + "/advice", Map.of("choices", choices), session()).statusCode()).isEqualTo(404);
             var pointId = answer.at("/comparison/rows/0/id").asText();
             var feedback = Map.of("retellTags", List.of("遗漏重要信息", "理解不到位", "语意被误解"),
-                    "expressionTags", List.of("我记不清", "我有点紧张"), "note", "我想再核对午饭时间",
+                    "listenerSelfTags", List.of("我记不清", "我有点紧张"), "note", "我想再核对午饭时间",
                     "accuratePointIds", List.of(pointId));
             assertThat(post(path + "/round-feedback", feedback, session()).statusCode()).isEqualTo(404);
             assertThat(post(path + "/round-feedback", Map.of("retellTags", List.of("我表达不清"),
@@ -223,10 +264,18 @@ class RoomFlowTest {
             byte[] stored = database.queryForObject("SELECT whole_round_feedback FROM single_practice_reports WHERE id=?", byte[].class, id);
             var storedFeedback = JSON.readTree(textVault.open("solo-feedback:" + id, stored));
             assertThat(storedFeedback.at("/accuratePointIds/0").asText()).isEqualTo(pointId);
+            assertThat(storedFeedback.at("/listenerSelfTags/0").asText()).isEqualTo("我记不清");
             assertThat(storedFeedback.path("note").asText()).isEmpty();
+            database.update("UPDATE solo_analysis SET created_at=TIMESTAMPADD(HOUR,-25,CURRENT_TIMESTAMP(6)) WHERE id=?", id);
             voice.cleanup();
             var discarded = HTTP.send(HttpRequest.newBuilder(submittedUrl.get()).GET().build(), HttpResponse.BodyHandlers.discarding());
             assertThat(discarded.statusCode()).isEqualTo(404);
+            assertThat(get(path, cookie).statusCode()).isEqualTo(404);
+            var report = body(get(studioPath + "/reports/" + id, cookie));
+            assertThat(report.path("analysisId").asText()).isEqualTo(id);
+            assertThat(report.at("/accuratePointIds/0").asText()).isEqualTo(pointId);
+            assertThat(get(studioPath + "/reports/" + id, session()).statusCode()).isEqualTo(404);
+            assertThat(body(get(studioPath + "/" + practiceId, cookie)).path("status").asText()).isEqualTo("archived");
         } finally {
             endpoint.stop(0);
         }
@@ -733,9 +782,17 @@ class RoomFlowTest {
         var reviewed = body(get(fixture.room(), fixture.speaker()));
         var opened = body(post(path + "/review/open-round-review",
                 Map.of("expectedVersion", reviewed.path("roundVersion").asLong()), fixture.speaker()));
+        var clarification = Map.of("expectedVersion", opened.path("version").asLong(), "note", "",
+                "listenerSelfTags", List.of("我有点紧张"));
+        assertThat(post(path + "/review/round-clarification", clarification, fixture.speaker()).statusCode()).isEqualTo(403);
+        var saved = body(post(path + "/review/round-clarification", clarification, fixture.listener()));
+        assertThat(saved.path("version")).isEqualTo(opened.path("version"));
         var advice = body(post(path + "/review/round-labels", Map.of("expectedVersion", opened.path("version").asLong(),
-                "retellTags", List.of(), "expressionTags", List.of()), fixture.speaker()));
+                "retellTags", List.of(), "expressionTags", List.of("我记不清")), fixture.speaker()));
         assertThat(advice.path("stage").asText()).isEqualTo("ADVICE");
+        var feedback = body(get(path + "/comparison", fixture.listener())).path("wholeRoundFeedback");
+        assertThat(feedback.at("/listenerSelfTags/0").asText()).isEqualTo("我有点紧张");
+        assertThat(feedback.path("expressionTags").size()).isZero();
         var archived = post(fixture.room() + "/next-round", Map.of("roundId", fixture.roundId(),
                 "expectedVersion", advice.path("version").asLong()), fixture.speaker());
         assertThat(archived.statusCode()).isEqualTo(200);
