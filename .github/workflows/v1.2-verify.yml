@@ -37,7 +37,8 @@ jobs:
         if: steps.java.outputs.cache-hit != 'true'
         uses: actions/cache/restore@v5
         with:
-          path: ~/.m2/repository
+          # Match setup-java's absolute path, which is part of the cache version.
+          path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('server-java/pom.xml') }}
           restore-keys: setup-java-Linux-x64-maven-
       - name: Use the same Maven as the release builder
