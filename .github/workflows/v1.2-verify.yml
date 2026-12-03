@@ -27,11 +27,19 @@ jobs:
           cache: npm
           cache-dependency-path: product/package-lock.json
       - uses: actions/setup-java@v5
+        id: java
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
           cache-dependency-path: server-java/pom.xml
+      - name: Restore Maven dependencies from a previous verified build
+        if: steps.java.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('server-java/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
       - name: Use the same Maven as the release builder
         run: |
           docker pull maven:3.9.16-eclipse-temurin-21
