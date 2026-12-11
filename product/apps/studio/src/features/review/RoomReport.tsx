@@ -268,7 +268,7 @@ export default function RoomReport({ id, role = 'speaker', version = 0, sameDevi
       </div>
     </section>
     {(onHome || onCreate) && <footer className="mt-8 flex flex-wrap items-center justify-center gap-3">
-      {onHome && <button className="secondary-button min-h-11" onClick={onHome}>回到首页</button>}
+      {onHome && <button className="secondary-button min-h-11" onClick={onHome}>返回广场</button>}
       {onCreate && <button className="primary-button min-h-11" onClick={onCreate}><Icon name="plus" size={16} />开始新训练</button>}
     </footer>}
   </div>;

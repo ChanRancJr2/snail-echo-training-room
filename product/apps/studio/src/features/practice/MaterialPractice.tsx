@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../Shell.tsx';
 import { newRequestId } from '../../training-api.ts';
+import { ListenBeforeRetell } from '../audio/ListenBeforeRetell.tsx';
 import Recorder from '../audio/Recorder.tsx';
 import { PracticeReview } from './PracticeReview.tsx';
 import { PracticeReportView } from './PracticeReport.tsx';
@@ -24,14 +25,12 @@ export default function MaterialPractice({ roomId, ...callbacks }: Props) {
 function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> & { roomId: string }) {
   const [room, setRoom] = useState<PracticeRoom | null>(null);
   const [analysis, setAnalysis] = useState<PracticeAnalysis | null>(null);
-  const [heard, setHeard] = useState(false);
+  const [retelling, setRetelling] = useState(false);
   const [retryRecording, setRetryRecording] = useState(false);
   const [error, setError] = useState('');
-  const [playbackError, setPlaybackError] = useState('');
-  const [playback, setPlayback] = useState<'idle' | 'playing' | 'paused'>('idle');
   const [reload, setReload] = useState(0);
   const [clip, setClip] = useState<Blob | null>(null);
-  const audio = useRef<HTMLAudioElement>(null);
+  const retellHeading = useRef<HTMLHeadingElement>(null);
   const attemptKey = useRef<string | null>(null);
   const currentAttempt = useRef<string | null>(null);
   const pending = room?.status === 'pending';
@@ -68,14 +67,9 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
     return () => controller.abort();
   }, [analysisId, viewStatus, reload]);
 
-  async function togglePlayback() {
-    const source = audio.current;
-    if (!source) return;
-    setPlaybackError('');
-    if (!source.paused) { source.pause(); return; }
-    try { await source.play(); }
-    catch { setPlaybackError('无法播放素材原音，请再试一次。'); }
-  }
+  useEffect(() => {
+    if (retelling && !pending) retellHeading.current?.focus();
+  }, [retelling, pending, retryRecording]);
 
   async function begin() {
     attemptKey.current ??= newRequestId();
@@ -112,12 +106,12 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
   function restart() {
     setAnalysis(null);
     setClip(null);
-    setHeard(true);
+    setRetelling(true);
     setRetryRecording(true);
   }
 
   const stage = room?.status === 'archived' ? 3 : !retryRecording && (room?.status === 'pending' || room?.status === 'ready')
-    ? 2 : heard ? 1 : 0;
+    ? 2 : retelling ? 1 : 0;
   const failed = analysis?.failure === 'NO_SPEECH' ? '没有识别到语音，请重新录制。'
     : analysis?.failure === 'TIMEOUT' ? '分析超时，请重新录制。' : '这次录音分析未完成，请重新录制。';
 
@@ -157,35 +151,22 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
           {['created', 'recording', 'failed', 'expired'].includes(room.status) || retryRecording ?
             <section className="card overflow-hidden">
               <header className="border-b border-[#e8ebe6] px-6 py-4">
-                <span className={`seat-badge ${heard ? 'mint' : 'peach'}`}>{heard ? '我的复述' : '机器表达者'}</span>
-                <h2 className="mt-2 text-lg font-semibold">{heard ? '用自己的话复述' : room.materialTitle}</h2>
+                <span className={`seat-badge ${retelling ? 'mint' : 'peach'}`}>{retelling ? '我的复述' : '机器表达者'}</span>
+                <h2 ref={retellHeading} tabIndex={retelling ? -1 : undefined} className="mt-2 text-lg font-semibold">
+                  {retelling ? '用自己的话复述' : room.materialTitle}
+                </h2>
               </header>
               <div className="px-6 pt-4">
                 {room.status === 'expired' && <p className="text-sm text-[#9a4c33]">本次分析已过期，重新录制。</p>}
                 {room.status === 'failed' && analysis?.failure && <p className="text-sm text-[#9a4c33]">{failed}</p>}
                 {room.status === 'recording' && !currentAttempt.current && <p className="text-sm text-[#5d6963]">上次录音未提交。请重新录制复述。</p>}
               </div>
-              {heard ? <Recorder maxSeconds={room.durationSeconds} onBegin={begin} onSubmit={submit}
+              {retelling ? <Recorder maxSeconds={room.durationSeconds} onBegin={begin} onSubmit={submit}
                   onRecordingStarted={() => { attemptKey.current = null; }}
                   onDiscard={() => { attemptKey.current = null; }}
                   heading="点击开始复述" submitLabel="上传复述并开始分析"
                   uploadNotice="点击上传后，录音将由服务商转写和分析。" /> :
-                <div className="flex min-h-[350px] flex-col items-center justify-center px-6 pb-8 text-center">
-                  <div aria-hidden="true" className="grid h-24 w-24 place-items-center rounded-full bg-[#dfeee8] text-[#286657]">
-                    <Icon name="headphones" size={31} />
-                  </div>
-                  <h3 className="mt-5 text-xl font-semibold">先完整听一遍</h3>
-                  <p className="mt-2 max-w-sm text-sm leading-6 text-[#5d6963]">听完后，用自己的话说说你听到的重点。</p>
-                  <audio ref={audio} src={`/practice-audio/${room.materialId}.mp3`} preload="none" hidden
-                    onPlaying={() => setPlayback('playing')} onPause={() => setPlayback('paused')}
-                    onEnded={() => { setPlayback('idle'); setHeard(true); }}
-                    onError={() => setPlaybackError('无法加载素材原音，请刷新后重试。')} />
-                  <button type="button" className="primary-button mt-5" onClick={() => void togglePlayback()}>
-                    <Icon name={playback === 'playing' ? 'pause' : 'play'} size={15} />
-                    {playback === 'playing' ? '暂停素材原音' : playback === 'paused' ? '继续播放素材原音' : '播放素材原音'}
-                  </button>
-                  {playbackError && <p role="alert" className="mt-3 text-sm text-[#9a4c33]">{playbackError}</p>}
-                </div>}
+                <ListenBeforeRetell src={`/practice-audio/${room.materialId}.mp3`} onContinue={() => setRetelling(true)} />}
             </section> : null}
         </div>
         <aside className="space-y-4">

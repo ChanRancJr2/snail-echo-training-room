@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.*;
 interface RoomMapper {
     record Room(String id, String ownerId, String status, int durationSeconds, String retellStyle,
                 String topic, long version, String mode, String teenNickname, String teenRole,
-                String visibility, String initialVisibility) {}
+                String visibility, String initialVisibility, boolean broadcast) {}
     record Member(String id, String sessionId, String nickname, String role, boolean ready, String invitationId) {}
     record Invite(String id, String roomId, String role, String passwordHash, Instant expiresAt, int maxUses, int useCount) {}
     record Round(String id, int sequenceNo, String stage, Instant deadlineAt, long version,
@@ -33,7 +33,7 @@ interface RoomMapper {
     String RECORDING_GRACE_CUTOFF = "TIMESTAMPADD(SECOND, -30, CURRENT_TIMESTAMP(6))";
 
     String PUBLIC_SEAT_AVAILABLE = """
-        r.visibility = 'public' AND r.mode IN ('sync', 'async')
+        r.visibility = 'public' AND r.mode IN ('sync', 'async') AND NOT r.broadcast
         AND (r.status = 'WAITING' OR (r.mode = 'async' AND r.status = 'ACTIVE'
             AND (SELECT q.stage FROM rounds q WHERE q.room_id = r.id ORDER BY q.sequence_no DESC LIMIT 1)
                 IN ('TASK', 'SPEAKER_RECORDING', 'KEYPOINT_CONFIRM', 'ASYNC_PENDING')))
@@ -69,7 +69,7 @@ interface RoomMapper {
     String lockSession(String id);
 
     String ROOM_COLUMNS = "id, owner_id, status, duration_seconds, retell_style, topic, version, mode, teen_nickname, teen_role, "
-            + "visibility, initial_visibility";
+            + "visibility, initial_visibility, broadcast";
     String ROUND_COLUMNS = "id, sequence_no, stage, deadline_at, version, speaker_session_id, listener_session_id, "
             + "speaker_audio_id, listener_audio_id, terminal_reason, teen_role";
 
@@ -84,14 +84,18 @@ interface RoomMapper {
 
     @Insert("""
         INSERT INTO rooms (id, owner_id, create_key, duration_seconds, retell_style, topic, mode, teen_nickname, teen_role,
-                           visibility, initial_visibility, created_at)
+                           visibility, initial_visibility, broadcast, created_at)
         VALUES (#{id}, #{owner}, #{key}, #{seconds}, #{style}, #{topic}, #{mode}, #{nickname}, #{teenRole},
-                #{visibility}, #{visibility}, CURRENT_TIMESTAMP(6))
+                CASE WHEN #{broadcast} THEN 'private' ELSE #{visibility} END,
+                #{visibility}, #{broadcast}, CURRENT_TIMESTAMP(6))
         """)
     void insertRoom(@Param("id") String id, @Param("owner") String owner, @Param("key") String key,
                     @Param("seconds") int seconds, @Param("style") String style, @Param("topic") String topic,
                     @Param("mode") String mode, @Param("nickname") String nickname, @Param("teenRole") String teenRole,
-                    @Param("visibility") String visibility);
+                    @Param("visibility") String visibility, @Param("broadcast") boolean broadcast);
+
+    @Select("SELECT EXISTS (SELECT 1 FROM studio_broadcasts WHERE room_id = #{id})")
+    boolean broadcastPublished(String id);
 
     @Update("UPDATE rooms SET visibility = #{visibility}, version = version + 1 WHERE id = #{id}")
     void setVisibility(@Param("id") String id, @Param("visibility") String visibility);

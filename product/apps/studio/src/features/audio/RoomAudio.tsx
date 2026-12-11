@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Icon } from '../../Shell.tsx';
 import { roomRequest } from '../room/room-api.ts';
+import { AudioPlaybackTime } from './AudioPlaybackTime.tsx';
 
 interface Props {
   roundId: string;
   audioId: string;
   audioRef?: Ref<HTMLAudioElement>;
+  stopRef?: Ref<() => void>;
   label?: string;
   tracked?: boolean;
   buttonOnly?: boolean;
@@ -13,7 +15,7 @@ interface Props {
   onHeard?: () => void;
 }
 
-export default function RoomAudio({ roundId, audioId, audioRef, label = '表达者录音', tracked, buttonOnly, blocked, onHeard }: Props) {
+export default function RoomAudio({ roundId, audioId, audioRef, stopRef, label = '表达者录音', tracked, buttonOnly, blocked, onHeard }: Props) {
   const local = useRef<HTMLAudioElement>(null);
   const [state, setState] = useState<'new' | 'playing' | 'paused' | 'heard'>('new');
   const [pending, setPending] = useState(false);
@@ -22,19 +24,35 @@ export default function RoomAudio({ roundId, audioId, audioRef, label = '表达�
   const replayLogged = useRef(false);
   const request = useRef<AbortController | null>(null);
 
-  useEffect(() => () => request.current?.abort(), []);
+  const stop = useCallback(() => {
+    request.current?.abort();
+    request.current = null;
+    setPending(false);
+    local.current?.pause();
+  }, []);
+  useImperativeHandle(stopRef, () => stop, [stop]);
+
   useEffect(() => {
-    if (blocked) local.current?.pause();
-  }, [blocked]);
+    const media = local.current;
+    return () => { request.current?.abort(); media?.pause(); };
+  }, []);
+  useEffect(() => {
+    if (blocked) stop();
+  }, [blocked, stop]);
 
   async function toggle() {
     const media = local.current;
     if (!media || blocked || request.current) return;
     if (!media.paused) { media.pause(); return; }
     setError('');
-    if (state === 'paused' && media.hasAttribute('src')) {
+    if (state === 'paused' && media.hasAttribute('src') && !media.error) {
       try { await media.play(); }
-      catch { media.removeAttribute('src'); setState('new'); setError('暂时无法播放，请重新点击播放。'); }
+      catch (cause) {
+        if (cause instanceof DOMException && cause.name === 'AbortError') return;
+        media.removeAttribute('src');
+        setState('new');
+        setError('暂时无法播放，请重新点击播放。');
+      }
       return;
     }
     const controller = new AbortController();
@@ -42,6 +60,7 @@ export default function RoomAudio({ roundId, audioId, audioRef, label = '表达�
     setPending(true);
     try {
       const result = await roomRequest<{ url: string }>(`/api/rounds/${roundId}/audio/${audioId}/access`, undefined, controller.signal);
+      if (controller.signal.aborted) return;
       if (heard.current && tracked && !replayLogged.current) {
         await roomRequest(`/api/rounds/${roundId}/listening-aid`, { kind: 'replay' }, controller.signal);
         replayLogged.current = true;
@@ -49,12 +68,23 @@ export default function RoomAudio({ roundId, audioId, audioRef, label = '表达�
       if (controller.signal.aborted) return;
       media.src = result.url;
       try { await media.play(); }
-      catch { setState('paused'); setError('请再点击「继续播放」。'); }
+      catch (cause) {
+        if (controller.signal.aborted) return;
+        if (cause instanceof DOMException && cause.name === 'NotAllowedError') {
+          setState('paused');
+          setError('请再点击「继续播放」。');
+        } else {
+          setState('new');
+          setError('暂时无法播放，请重新点击播放。');
+        }
+      }
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : '暂时无法播放，请重试。');
     } finally {
-      request.current = null;
-      if (!controller.signal.aborted) setPending(false);
+      if (request.current === controller) {
+        request.current = null;
+        if (!controller.signal.aborted) setPending(false);
+      }
     }
   }
 
@@ -70,7 +100,9 @@ export default function RoomAudio({ roundId, audioId, audioRef, label = '表达�
     }} hidden={tracked || buttonOnly || blocked} controls={!tracked && !buttonOnly && !blocked} preload="none" aria-label={label}
       onPlay={() => blocked ? local.current?.pause() : setState('playing')}
       onPause={() => { if (!local.current?.ended) setState(state => state === 'playing' ? 'paused' : state); }}
-      onEnded={() => { heard.current = true; setState('heard'); onHeard?.(); }} />
+      onEnded={() => { heard.current = true; setState('heard'); onHeard?.(); }}
+      onError={() => { setState('new'); setError('暂时无法播放，请重新点击播放。'); }} />
+    {(tracked || buttonOnly) && <AudioPlaybackTime audio={local} />}
     {error && <p role="alert" className="w-full text-sm text-[#a3452a]">{error}</p>}
   </div>;
 }

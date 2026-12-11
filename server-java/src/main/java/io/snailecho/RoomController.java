@@ -44,7 +44,7 @@ class RoomController {
                          @NotNull @Size(min = 8, max = 100) String createKey,
                          Integer durationSeconds, @Pattern(regexp = "auditory|keywords") String retellStyle,
                          @Size(max = 80) String topic, @Valid TeenInput teen,
-                         @Pattern(regexp = "private|public") String visibility) {}
+                         @Pattern(regexp = "private|public") String visibility, Boolean broadcast) {}
     record VisibilityRequest(@NotNull @Pattern(regexp = "private|public") String visibility,
                              @NotNull @Min(1) Long expectedVersion) {}
     record InviteRequest(@NotNull @Pattern(regexp = "listener|observer") String role,
@@ -120,7 +120,8 @@ class RoomController {
         if (request.teen() != null) throw invalid();
         String visibility = request.visibility() == null ? "private" : request.visibility();
         if (RoomService.sameDevice(request.mode()) && "public".equals(visibility)) throw invalid();
-        var data = rooms.create(actor, request.createKey(), request.mode(), seconds, style, topic, null, null, visibility);
+        boolean broadcast = Boolean.TRUE.equals(request.broadcast());
+        var data = rooms.create(actor, request.createKey(), request.mode(), seconds, style, topic, null, null, visibility, broadcast);
         return ResponseEntity.status(data.created() ? 201 : 200).body(data);
     }
 

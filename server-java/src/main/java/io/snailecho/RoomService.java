@@ -44,10 +44,11 @@ public class RoomService {
                  String topic, long version, String roundId, String stage, Instant deadlineAt,
                  Long roundVersion, String activeSeat, String speakerAudioId, String listenerAudioId,
                  You you, List<Participant> members, String terminalReason, ComparisonService.Practice previousPractice,
-                 String reportRole, Teen teen, String visibility) {}
+                 String reportRole, Teen teen, String visibility, boolean broadcast, boolean broadcastPublished) {}
 
     public CreateResult create(String actor, String key, String mode, int seconds, String style, String topic,
-                               String teenNickname, String teenRole, String visibility) {
+                               String teenNickname, String teenRole, String visibility, boolean broadcast) {
+        if (broadcast && (!publicLobby || !"async".equals(mode) || !"public".equals(visibility))) throw invalid();
         // Lock the owning session once, so concurrent retries see the first committed room.
         if (database.lockSession(actor) == null) throw new ApiFailure(401, "UNAUTHENTICATED");
         var existing = database.createdRoom(actor, key);
@@ -57,15 +58,16 @@ public class RoomService {
             if (firstTeenRole == null) firstTeenRole = existing.teenRole();
             if (seconds != existing.durationSeconds() || !style.equals(existing.retellStyle()) || !topic.equals(existing.topic())
                     || !mode.equals(existing.mode()) || !Objects.equals(teenNickname, existing.teenNickname())
-                    || !Objects.equals(teenRole, firstTeenRole) || !visibility.equals(existing.initialVisibility())) {
+                    || !Objects.equals(teenRole, firstTeenRole) || !visibility.equals(existing.initialVisibility())
+                    || broadcast != existing.broadcast()) {
                 throw new ApiFailure(409, "CREATE_KEY_REUSED");
             }
             return new CreateResult(state(existing, actor, database.members(existing.id())), null, false);
         }
         String id = uuid();
-        database.insertRoom(id, actor, key, seconds, style, topic, mode, teenNickname, teenRole, visibility);
+        database.insertRoom(id, actor, key, seconds, style, topic, mode, teenNickname, teenRole, visibility, broadcast);
         database.insertMember(uuid(), id, actor, "speaker", null);
-        var invitation = sameDevice(mode) ? null : newInvite(id, "listener", "async".equals(mode) ? 0 : 1440, 1, null);
+        var invitation = broadcast || sameDevice(mode) ? null : newInvite(id, "listener", "async".equals(mode) ? 0 : 1440, 1, null);
         return new CreateResult(state(database.room(id), actor, database.members(id)),
                 invitation == null ? null : invitation.token(), true);
     }
@@ -75,7 +77,7 @@ public class RoomService {
         var members = database.members(roomId);
         member(members, actor);
         if (!actor.equals(room.ownerId())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
-        if ("CLOSED".equals(room.status()) || sameDevice(room.mode())) throw new ApiFailure(409, "WRONG_STAGE");
+        if ("CLOSED".equals(room.status()) || sameDevice(room.mode()) || room.broadcast()) throw new ApiFailure(409, "WRONG_STAGE");
         if (room.version() != expectedVersion) throw new ApiFailure(409, "STALE_VERSION");
         if (!visibility.equals(room.visibility())) database.setVisibility(roomId, visibility);
         return state(database.room(roomId), actor, members);
@@ -83,7 +85,7 @@ public class RoomService {
 
     public State joinPublic(String roomId, String actor) {
         var room = lockRoom(roomId);
-        if (!publicLobby || !"public".equals(room.visibility())) throw new ApiFailure(404, "ROOM_NOT_FOUND");
+        if (!publicLobby || room.broadcast() || !"public".equals(room.visibility())) throw new ApiFailure(404, "ROOM_NOT_FOUND");
         database.removeExpiredMembers(roomId);
         var members = database.members(roomId);
         if ("CLOSED".equals(room.status())) throw new ApiFailure(409, "ROOM_NOT_WAITING");
@@ -105,7 +107,7 @@ public class RoomService {
         var room = lockRoom(roomId);
         member(database.members(roomId), actor);
         if (!actor.equals(room.ownerId())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
-        if (sameDevice(room.mode()) || ("async".equals(room.mode()) && !"listener".equals(role))) {
+        if (room.broadcast() || sameDevice(room.mode()) || ("async".equals(room.mode()) && !"listener".equals(role))) {
             throw new ApiFailure(403, "INVITE_UNAVAILABLE");
         }
         if (minutes == 0 ? !("async".equals(room.mode()) && "listener".equals(role)) : minutes < 5) throw invalid();
@@ -132,6 +134,7 @@ public class RoomService {
         String roomId = invitation.roomId();
         var room = lockRoom(roomId);
         // Invitation counters and seats are only changed while holding the room lock.
+        if (room.broadcast()) throw new ApiFailure(404, "INVITE_NOT_FOUND");
         invitation = database.invite(hash);
         if ("CLOSED".equals(room.status())) throw new ApiFailure(410, "INVITATION_EXPIRED");
         database.removeExpiredMembers(roomId);
@@ -328,6 +331,7 @@ public class RoomService {
         var room = lockRoom(roomId);
         var member = member(database.members(roomId), actor);
         if ("CLOSED".equals(room.status())) return "CLOSED";
+        if (room.broadcast() && database.broadcastPublished(roomId)) throw new ApiFailure(409, "WRONG_STAGE");
         boolean joinedRound = !"observer".equals(member.role()) && "ACTIVE".equals(room.status())
                 && (!"async".equals(room.mode()) || !canInvite(room));
         if (actor.equals(room.ownerId()) || joinedRound) {
@@ -364,7 +368,9 @@ public class RoomService {
                 round == null ? null : round.deadlineAt(), round == null ? null : round.version(),
                 activeSeat, canReadSpeakerAudio ? round.speakerAudioId() : null, round == null || archived ? null : round.listenerAudioId(),
                 new You(me.id(), me.role(), me.ready(), actor.equals(room.ownerId())), participants,
-                round == null ? null : round.terminalReason(), previousPractice, reportRole, teen, room.visibility());
+                round == null ? null : round.terminalReason(), previousPractice, reportRole, teen,
+                room.broadcast() ? room.initialVisibility() : room.visibility(),
+                room.broadcast(), room.broadcast() && database.broadcastPublished(room.id()));
     }
 
     static boolean sameDevice(String mode) {

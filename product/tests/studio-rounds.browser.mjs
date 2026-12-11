@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
@@ -38,12 +39,23 @@ async function snapshot(page, id) {
   return response.json();
 }
 async function create(page, mode) {
+  if (mode === 'sync') {
+    const result = await post(page, '/api/rooms', { mode, createKey: randomUUID(), durationSeconds: 30, visibility: 'private' });
+    assert.equal(result.status(), 201);
+    const created = await result.json();
+    cleanup.push([page, created.state.id]);
+    await page.goto(entry + '?room=' + created.state.id);
+    return created;
+  }
   await page.goto(entry + '?page=create', { waitUntil: 'domcontentloaded' });
-  if (mode === 'async') await button(page, '稍后开始').click();
+  if (mode === 'async') {
+    await page.getByText('私密房间', { exact: true }).click();
+    assert.equal(await page.getByRole('radio', { name: /私密房间/ }).isChecked(), true);
+  }
   if (mode === 'solo') await page.getByText('双座位自练', { exact: true }).click();
   await button(page, '30 秒').click();
   const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/rooms' && res.request().method() === 'POST');
-  await button(page, { sync: '创建并等待搭档', async: '创建留言训练', solo: '创建双座位训练' }[mode]).click();
+  await button(page, mode === 'async' ? '创建并录制留言' : '创建双座位训练').click();
   const result = await response;
   assert.equal(result.status(), 201);
   const created = await result.json();
@@ -61,8 +73,8 @@ async function record(page, listener = false) {
   assert.equal((await uploaded).status(), 200);
 }
 const testPoint = '周六上午见面';
-async function express(page) {
-  await button(page, '开始表达录音').click();
+async function express(page, mode) {
+  if (mode !== 'async') await button(page, '开始表达录音').click();
   await record(page);
   if (liveFixture) await page.getByText('表达录音转写', { exact: true }).waitFor({ timeout: 155000 });
   await page.getByLabel('手动补充（选填）').fill(testPoint);
@@ -74,7 +86,7 @@ async function express(page) {
   await button(page, /^确认(重点|并)/).click();
 }
 async function listen(page) {
-  await button(page, /播放表达/).click();
+  await button(page, '开始复述').click();
   await record(page, true);
 }
 async function archive(host, guest, id) {
@@ -133,19 +145,18 @@ try {
       await guest.goto(entry + '#invite=' + inviteToken, { waitUntil: 'domcontentloaded' });
       await guest.getByText('正在等待表达者录音并确认重点。', { exact: true }).waitFor();
     }
-    await button(host, '开始本轮').click();
-    await express(host);
+    if (mode !== 'async') await button(host, '开始本轮').click();
+    await express(host, mode);
     if (mode === 'async') {
       await host.getByText('留言已送达训练室，等待复述者打开。').waitFor();
       if (!early) {
-        await guest.goto(entry, { waitUntil: 'domcontentloaded' });
-        await guest.getByRole('listitem').and(guest.locator('[data-room-id="' + state.id + '"]'))
-          .getByRole('button', { name: '加入' }).click();
+        await guest.goto(entry + '#invite=' + inviteToken, { waitUntil: 'domcontentloaded' });
+        await guest.waitForURL(url => url.searchParams.get('room') === state.id);
       }
       const storing = await snapshot(host, state.id);
       const asset = '/api/rounds/' + storing.roundId + '/audio/' + storing.speakerAudioId + '/access';
       assert.equal((await guest.request.get(origin + asset)).status(), 403);
-      await button(guest, '打开留言，开始复述').click();
+      await button(guest, '打开留言').click();
     }
     if (mode === 'solo') await button(host, /^确认交棒/).click();
     const listener = mode === 'solo' ? host : guest;

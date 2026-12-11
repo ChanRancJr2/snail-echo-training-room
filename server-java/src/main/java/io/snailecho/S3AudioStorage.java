@@ -79,6 +79,10 @@ class S3AudioStorage {
         return readVerified(asset, asset.objectKey());
     }
 
+    byte[] readPrivateAudio(String key, String mime, int size) {
+        return readVerified(key, mime, size);
+    }
+
     static String asrKey(String audioId) {
         return "asr/" + audioId + ".mp3";
     }
@@ -115,7 +119,7 @@ class S3AudioStorage {
         return key;
     }
 
-    void putMaterialCandidate(String key, String mime, byte[] bytes) {
+    void putPrivateAudio(String key, String mime, byte[] bytes) {
         try {
             client.putObject(r -> r.bucket(bucket).key(key).contentType(mime)
                     .cacheControl("private, no-store"), RequestBody.fromBytes(bytes));
@@ -126,18 +130,22 @@ class S3AudioStorage {
     }
 
     private byte[] readVerified(AudioMapper.Asset asset, String key) {
+        return readVerified(key, asset.mimeType(), asset.byteSize());
+    }
+
+    private byte[] readVerified(String key, String mime, int size) {
         try (var stream = client.getObject(r -> r.bucket(bucket).key(key))) {
-            if (!Long.valueOf(asset.byteSize()).equals(stream.response().contentLength())
-                    || !asset.mimeType().equals(AudioFormat.mime(stream.response().contentType()))) {
+            if (!Long.valueOf(size).equals(stream.response().contentLength())
+                    || !mime.equals(AudioFormat.mime(stream.response().contentType()))) {
                 stream.abort();
                 throw new ApiFailure(409, "UPLOAD_NOT_VERIFIED");
             }
-            byte[] bytes = stream.readNBytes(asset.byteSize() + 1);
-            if (bytes.length != asset.byteSize()) {
+            byte[] bytes = stream.readNBytes(size + 1);
+            if (bytes.length != size) {
                 stream.abort();
                 throw new ApiFailure(409, "UPLOAD_NOT_VERIFIED");
             }
-            if (!asset.mimeType().equals(AudioFormat.detect(bytes))) throw new ApiFailure(400, "UNSUPPORTED_AUDIO");
+            if (!mime.equals(AudioFormat.detect(bytes))) throw new ApiFailure(400, "UNSUPPORTED_AUDIO");
             return bytes;
         } catch (S3Exception missing) {
             if (missing.statusCode() == 404) throw new ApiFailure(409, "UPLOAD_NOT_VERIFIED");

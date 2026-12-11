@@ -9,6 +9,8 @@ export interface Room {
   mode: Mode;
   status: 'WAITING' | 'ACTIVE';
   visibility: 'public' | 'private';
+  broadcast?: boolean;
+  broadcastPublished?: boolean;
   durationSeconds: number;
   retellStyle: 'auditory' | 'keywords';
   topic: string;

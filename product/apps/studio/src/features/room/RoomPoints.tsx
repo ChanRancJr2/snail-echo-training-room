@@ -7,8 +7,9 @@ type Category = typeof categories[number];
 type Point = { category: Category; text: string };
 type Transcript = { status: 'off' | 'pending' | 'ready' | 'failed' | 'unavailable'; text?: string; candidates?: Point[] };
 
-export default function RoomPoints({roundId, version, onChanged, asyncMode, sameDevice}: {
+export default function RoomPoints({roundId, version, onChanged, onPublish, asyncMode, sameDevice}: {
   roundId: string; version: number; onChanged: () => Promise<void>; asyncMode: boolean; sameDevice: boolean;
+  onPublish: (() => Promise<void>) | undefined;
 }) {
   const [transcript, setTranscript] = useState<Transcript>();
   const [points, setPoints] = useState<Point[]>([]);
@@ -45,19 +46,21 @@ export default function RoomPoints({roundId, version, onChanged, asyncMode, same
 
   const loading = !transcript || transcript.status === 'pending';
   async function confirm() {
-    if (loading || pending.current) return;
+    const confirmedPoints = points.map(point => ({ ...point, text: point.text.trim() })).filter(point => point.text);
+    if (loading || pending.current || onPublish && !confirmedPoints.length) return;
     pending.current = true;
     setBusy(true);
     setError('');
     try {
       await roomRequest(`/api/rounds/${roundId}/points/confirm`, {
         expectedVersion: version,
-        points: points.map(point => ({ ...point, text: point.text.trim() })).filter(point => point.text),
+        points: confirmedPoints,
       });
-      await onChanged();
+      if (onPublish) await onPublish();
+      else await onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '确认失败，请重试。');
-      if (cause instanceof RoomError && cause.status === 409) await onChanged().catch(() => undefined);
+      if (onPublish || cause instanceof RoomError && cause.status === 409) await onChanged().catch(() => undefined);
     } finally { pending.current = false; setBusy(false); }
   }
 
@@ -80,7 +83,7 @@ export default function RoomPoints({roundId, version, onChanged, asyncMode, same
       setPoints(list => [...list, { category, text: text.trim() }]);
       setText('');
     }}>
-      <label className="field-label" htmlFor="room-manual-point">手动补充（选填）</label>
+      <label className="field-label" htmlFor="room-manual-point">{onPublish ? '手动补充' : '手动补充（选填）'}</label>
       <div className="flex gap-2">
         <select aria-label="信息点类别" className="room-input max-w-28" value={category} onChange={event => setCategory(event.target.value as Category)}>
           {categories.map(value => <option key={value}>{value}</option>)}
@@ -90,8 +93,10 @@ export default function RoomPoints({roundId, version, onChanged, asyncMode, same
       <button type="submit" className="secondary-button" disabled={!text.trim() || points.length >= 12}>添加信息点</button>
     </form>
     {error && <p role="alert" className="text-sm text-[#a3452a]">{error}</p>}
-    <button type="button" className="primary-button" disabled={loading || busy} onClick={() => void confirm()}>
-      {asyncMode ? '确认并发送留言' : sameDevice ? '确认并交棒' : '确认重点，请搭档复述'} <Icon name="send" size={15} />
+    {onPublish && !loading && !points.some(point => point.text.trim()) &&
+      <p className="text-sm text-[#69746f]">发布前请确认至少一条重点，供 AI 评估复述时对照。</p>}
+    <button type="button" className="primary-button" disabled={loading || busy || Boolean(onPublish && !points.some(point => point.text.trim()))} onClick={() => void confirm()}>
+      {onPublish ? '确认重点并发布' : asyncMode ? '确认并发送留言' : sameDevice ? '确认并交棒' : '确认重点，请搭档复述'} <Icon name="send" size={15} />
     </button>
   </div>;
 }

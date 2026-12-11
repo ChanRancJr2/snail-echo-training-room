@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../Shell.tsx';
 import { request, ApiError, type Visibility } from '../../training-api.ts';
+import BroadcastList from '../broadcast/BroadcastList.tsx';
 
 type Scope = 'public' | 'mine';
 interface Room {
@@ -28,12 +29,13 @@ function progress(room: Room) {
   return '训练中';
 }
 
-export function LobbyPanel({ account, initialScope, onLogin, onCreate, onOpen }: {
+export function LobbyPanel({ account, initialScope, onLogin, onCreate, onOpen, onBroadcast }: {
   account?: string;
   initialScope: Scope;
   onLogin: () => void;
   onCreate: () => void;
   onOpen: (id: string, machine: boolean) => void;
+  onBroadcast: (id: string) => void;
 }) {
   const [scope, setScope] = useState(initialScope);
   const [refresh, setRefresh] = useState(0);
@@ -112,7 +114,7 @@ export function LobbyPanel({ account, initialScope, onLogin, onCreate, onOpen }:
 
   return <section className="mt-8" aria-labelledby="lobby-title">
     <div className="section-head">
-      <div><h2 id="lobby-title">广场</h2><p>加入搭档的训练，或继续自己的练习。</p></div>
+      <div><h2 id="lobby-title" className="scroll-mt-20" tabIndex={-1}>广场</h2><p>加入搭档的训练，或继续自己的练习。</p></div>
       {account && <button type="button" className="text-button" onClick={onCreate}><Icon name="plus" size={16} />新建房间</button>}
     </div>
     {!account ? <div className="card p-5"><button type="button" className="secondary-button" onClick={onLogin}>登录查看广场</button></div>
@@ -127,6 +129,7 @@ export function LobbyPanel({ account, initialScope, onLogin, onCreate, onOpen }:
         {error && <p className="mb-3 text-sm text-red-800" role="alert">{error}{' '}
           <button type="button" className="text-button" onClick={() => { setError(''); paged.current = false; setRefresh(value => value + 1); }}>重试</button>
         </p>}
+        {scope === 'public' && <BroadcastList key={account} onJoin={onBroadcast} />}
         <div className="card overflow-hidden">
           {page?.items.length ? <ul className="divide-y divide-[#e9ebe7]">
             {page.items.map(room => <li key={room.id} data-room-id={room.id} className="flex items-center gap-3 px-4 py-4 sm:px-5">

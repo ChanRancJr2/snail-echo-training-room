@@ -28,6 +28,7 @@ interface RoomSettings {
   retellStyle: 'auditory' | 'keywords';
   createKey: string;
   visibility: Visibility;
+  broadcast?: boolean;
 }
 
 export class ApiError extends Error {

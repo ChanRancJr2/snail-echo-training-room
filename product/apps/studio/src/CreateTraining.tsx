@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import materials from '../../web/src/practice-materials.json';
-import { createIntent, type RoomChoice, type StartChoice } from './contracts.ts';
+import { createIntent, type RoomChoice } from './contracts.ts';
 import { ApiError, createRoom, newRequestId, request, type CreatedRoom, type Visibility } from './training-api.ts';
 import { Icon, type IconName } from './Shell.tsx';
 
 const modes: readonly [RoomChoice, string, IconName, string][] = [
-  ['pair', '双人练习', 'users', '可以同步开始，也可以先留言稍后练'],
+  ['pair', '双人练习', 'users', '你先录下表达，对方稍后复述'],
   ['sameDevice', '双座位自练', 'rotate', '一个人切换两个座位完成练习'],
   ['material', '机器练习', 'spark', '听素材，录下自己的复述'],
 ];
@@ -27,7 +27,6 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
   onSessionExpired: () => void;
 }) {
   const [choice, setChoice] = useState<RoomChoice>(preset?.mode === 'solo' ? 'sameDevice' : 'pair');
-  const [start, setStart] = useState<StartChoice>(preset?.mode === 'async' ? 'later' : 'now');
   const [topic, setTopic] = useState(preset?.topic ?? initialTopic);
   const [durationSeconds, setDuration] = useState(preset?.durationSeconds ?? 120);
   const [retellStyle, setStyle] = useState<'auditory' | 'keywords'>(preset?.retellStyle ?? 'auditory');
@@ -42,7 +41,7 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const mode = createIntent(choice, start);
+  const mode = createIntent(choice);
   const visibility = choice === 'pair' ? privacy : 'private';
   const selectedMode = modes.find(([value]) => value === choice)!;
   const steps = ['选择练法', '设置任务', '隐私设置'];
@@ -65,7 +64,9 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
         if (mounted.current) onPractice(room.id);
         return;
       }
-      const room = await createRoom({ ...settings, mode, createKey });
+      const room = await createRoom({ ...settings, mode, createKey,
+        ...(mode === 'async' && visibility === 'public' ? { broadcast: true } : {}),
+      });
       if (mounted.current) onCreated(room);
     } catch (cause) {
       if (!mounted.current) return;
@@ -105,14 +106,6 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
             {choice === value && <span className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-full bg-[#176052] text-white"><Icon name="check" size={12} /></span>}
           </label>)}
         </fieldset>
-        {choice === 'pair' && <fieldset className="mt-4 flex flex-wrap items-center gap-3 border-t border-[#e3e7e2] pt-4" disabled={busy}>
-          <span id="start-style" className="text-xs font-semibold text-[#65716b]">开始方式</span>
-          <div className="segmented two w-44" role="group" aria-labelledby="start-style">
-            <button type="button" className={start === 'now' ? 'selected' : ''} aria-pressed={start === 'now'} onClick={() => setStart('now')}>立即开始</button>
-            <button type="button" className={start === 'later' ? 'selected' : ''} aria-pressed={start === 'later'} onClick={() => setStart('later')}>稍后开始</button>
-          </div>
-          <span className="text-xs text-[#65706b]">{start === 'now' ? '双方准备后开始' : '先留言，对方稍后复述'}</span>
-        </fieldset>}
       </div>
     </section>
     <section className="form-section" aria-labelledby="task-title">
@@ -151,7 +144,7 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
             <input className="sr-only" type="radio" name="visibility" checked={visibility === value} onChange={() => setPrivacy(value)} />
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[#e4eee9] text-[#176052]"><Icon name={value === 'private' ? 'lock' : 'eye'} size={18} /></span>
             <span><b>{value === 'private' ? '私密房间' : '公开房间'}</b>
-              <small>{value === 'private' ? '仅持邀请链接的人可加入' : '广场里的人可直接加入复述者席位，入室后可查看训练主题'}</small></span>
+              <small>{value === 'private' ? '仅持邀请链接的人可加入' : '发布到广场，每位加入者都可以独立复述'}</small></span>
           </label>)}
         </div>}
       </fieldset>
@@ -162,7 +155,7 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
         {selectedMode[1]} · {durations.find(([seconds]) => seconds === durationSeconds)?.[1]} · {visibility === 'private' ? '私密房间' : '公开房间'}
       </p>
       <button type="submit" className="primary-button w-full justify-center sm:w-auto" disabled={busy}>
-        {busy ? '正在创建…' : mode === 'practice' ? '创建机器练习' : mode === 'async' ? '创建留言训练' : mode === 'sync' ? '创建并等待搭档' : '创建双座位训练'}
+        {busy ? '正在创建…' : mode === 'practice' ? '创建机器练习' : mode === 'async' ? '创建并录制留言' : '创建双座位训练'}
         <Icon name="arrow" size={17} />
       </button>
     </div>

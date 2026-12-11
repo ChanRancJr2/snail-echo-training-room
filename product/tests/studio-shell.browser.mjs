@@ -18,7 +18,7 @@ async function login(name) {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(entry, { waitUntil: 'domcontentloaded' });
   if (atRoot) {
-    assert.equal(await page.title(), '回声训练室 V2.1.1');
+    assert.equal(await page.title(), '回声训练室 V2.1.2');
     await page.getByRole('heading', { name: '广场', exact: true }).waitFor();
   }
   await button(page, '昵称登录').click();
@@ -35,7 +35,7 @@ try {
       const response = await owner.request.get(origin + path);
       assert.equal(response.status(), 200, path);
       const html = await response.text();
-      assert.match(html, /<title>回声训练室 V2\.1\.1<\/title>/, path);
+      assert.match(html, /<title>回声训练室 V2\.1\.2<\/title>/, path);
       assert.match(html, /<script type="module"[^>]+src="\/studio\/assets\//, path);
     }
   }
@@ -51,8 +51,9 @@ try {
   await owner.getByText('“' + text + '”', { exact: true }).waitFor();
   await button(owner, '带入训练').click();
   assert.equal(await owner.getByRole('textbox', { name: '场景主题' }).inputValue(), text);
-  await button(owner, '创建并等待搭档').click();
+  await button(owner, '创建并录制留言').click();
   await owner.waitForURL(url => url.searchParams.has('room'));
+  await owner.getByRole('button', { name: '开始录音', exact: true }).waitFor();
   await owner.goto(entry);
   await owner.getByRole('heading', { name: text, exact: true }).waitFor();
   await button(owner, '继续训练').click();

@@ -38,7 +38,14 @@ try {
     await button('30 秒').click();
     await button('创建机器练习').click();
     await page.waitForURL(url => url.searchParams.has('practice'));
+    await button('开始复述').waitFor();
+    assert.equal(await button('开始录音').count(), 0);
     await button('播放素材原音').click();
+    await button('暂停素材原音').waitFor();
+    const original = await page.locator('audio').elementHandle();
+    await button('开始复述').click();
+    assert.equal(await original.evaluate(audio => audio.paused), true);
+    await original.dispose();
     await button('开始录音').click({ timeout: 35000 });
     await page.getByText('00:11', { exact: true }).waitFor();
     await button('结束录音').click();
