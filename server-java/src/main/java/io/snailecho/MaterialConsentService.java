@@ -82,7 +82,7 @@ class MaterialConsentService {
         }
 
         String key = "material-candidates/" + UUID.randomUUID();
-        storage.putMaterialCandidate(key, mime, bytes);
+        storage.putPrivateAudio(key, mime, bytes);
         try {
             database.update("""
                 INSERT INTO single_practice_material_candidates (session_id, report_id, object_key, mime_type, byte_size)

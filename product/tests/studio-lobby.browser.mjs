@@ -34,18 +34,26 @@ try {
   await button(owner, '创建训练室').click();
   await owner.getByLabel('场景主题').fill(topic);
   const response = owner.waitForResponse(res => new URL(res.url()).pathname === '/api/rooms' && res.request().method() === 'POST');
-  await button(owner, '创建并等待搭档').click();
+  assert.equal(await button(owner, '立即开始').count(), 0);
+  assert.equal(await button(owner, '稍后开始').count(), 0);
+  await button(owner, '创建并录制留言').click();
   const created = await response;
   assert.equal(created.status(), 201);
-  const { state } = await created.json();
-  assert.equal(state.visibility, 'public');
+  const { state: draft } = await created.json();
+  assert.equal(draft.visibility, 'public');
+  assert.equal(draft.broadcast, true);
   await owner.getByRole('button', { name: /回广场/ }).click();
   const mine = owner.getByRole('region', { name: '广场' });
-  await mine.getByText(topic, { exact: true }).waitFor();
   await owner.reload({ waitUntil: 'domcontentloaded' });
   await button(owner, '我的房间').click();
   await mine.getByText(topic, { exact: true }).waitFor();
+  assert.equal((await getLobby(guest, 'public')).some(room => room.id === draft.id), false);
+  assert.equal((await post(guest, '/api/rooms/' + draft.id + '/join-public')).status(), 404);
+  await post(owner, '/api/rooms/' + draft.id + '/leave');
 
+  const legacy = await post(owner, '/api/rooms', { mode: 'sync', createKey: randomUUID(), topic, visibility: 'public' });
+  assert.equal(legacy.status(), 201);
+  const { state } = await legacy.json();
   const listing = (await getLobby(guest, 'public')).find(room => room.id === state.id);
   assert.ok(listing);
   assert.equal(JSON.stringify(listing).includes(topic), false);
@@ -85,7 +93,7 @@ try {
   await owner.reload({ waitUntil: 'domcontentloaded' });
   await owner.getByRole('heading', { name: '周六看望外婆' }).waitFor();
   if (process.env.ECHO_EXPECT_PRACTICE_UNAVAILABLE === '1') {
-    await button(owner, '播放素材原音').click();
+    await button(owner, '开始复述').click();
     await button(owner, '开始录音').click({ timeout: 30000 });
     await owner.getByText('00:01', { exact: true }).waitFor();
     await button(owner, '结束录音').click();

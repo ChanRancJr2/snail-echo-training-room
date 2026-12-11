@@ -69,6 +69,7 @@ class PointService {
         var active = activeRound(roundId, actor, true);
         var round = active.round();
         if (!actor.equals(round.speakerSessionId())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
+        if (active.room().broadcast() && input.isEmpty()) throw new ApiFailure(400, "BROADCAST_POINTS_REQUIRED");
         String nextStage = "async".equals(active.room().mode()) ? "ASYNC_PENDING" : "LISTENER_RETELL";
         if (nextStage.equals(round.stage()) && version + 1 == round.version()) {
             var saved = readPoints(roundId, false);
@@ -117,11 +118,13 @@ class PointService {
     private List<PointView> readPoints(String roundId, boolean hints) {
         return points.list(roundId).stream().map(row -> {
             String content = vault.open("point:" + row.id(), row.contentCiphertext());
-            if (hints && content.codePointCount(0, content.length()) > 6) {
-                content = content.substring(0, content.offsetByCodePoints(0, 6)) + "…";
-            }
-            return new PointView(row.id(), row.position(), row.category(), content);
+            return new PointView(row.id(), row.position(), row.category(), hints ? keywordHint(content) : content);
         }).toList();
+    }
+
+    static String keywordHint(String content) {
+        if (content.codePointCount(0, content.length()) <= 6) return content;
+        return content.substring(0, content.offsetByCodePoints(0, 6)) + "…";
     }
 
     private ActiveRound activeRound(String roundId, String actor, boolean lock) {

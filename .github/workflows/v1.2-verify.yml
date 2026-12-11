@@ -105,7 +105,7 @@ jobs:
           (cd product && timeout 300s npx --no-install playwright install --with-deps chromium)
           "${compose[@]}" up --detach --wait --wait-timeout 90
           start_api() {
-            STUDIO_ROOT_ENABLED="$1" java -jar server-java/target/training-room-api-2.1.1.jar \
+            STUDIO_ROOT_ENABLED="$1" java -jar server-java/target/training-room-api-2.1.2.jar \
               "--spring.web.resources.static-locations=file:${PWD}/product/dist/web/" > "$RUNNER_TEMP/echo-java.log" 2>&1 &
             api_pid=$!
             if ! curl --fail --silent --retry 25 --retry-connrefused --retry-delay 1 \

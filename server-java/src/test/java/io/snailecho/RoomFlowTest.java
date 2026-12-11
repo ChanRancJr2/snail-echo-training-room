@@ -61,8 +61,10 @@ class RoomFlowTest {
     @Autowired JdbcTemplate database;
     @Autowired RoundExpiry expiry;
     @Autowired TranscriptionWorker worker;
+    @Autowired StudioBroadcastWorker broadcastWorker;
     @Autowired TranscriptionQueue queue;
     @Autowired TranscriptionMapper transcriptionJobs;
+    @Autowired RoomMapper roomMapper;
     @Autowired S3AudioStorage objectStorage;
     @Autowired AsrArtifactCleanup cleanup;
     @Autowired ComparisonMapper comparisonMapper;
@@ -75,6 +77,84 @@ class RoomFlowTest {
     @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
 
     @BeforeAll static void dependencies() { Startables.deepStart(DATABASE, STORAGE).join(); }
+
+    @Test void publishedBroadcastRemainsAvailableAndIsolatesIndependentListenerAttempts() throws Exception {
+        String owner = session(), first = session(), second = session();
+        String catalog = "/api/studio/broadcasts";
+        var created = post("/api/rooms", Map.of("mode", "async", "createKey", UUID.randomUUID(),
+                "topic", "广播练习", "visibility", "public", "broadcast", true), owner);
+        assertThat(created.statusCode()).isEqualTo(201);
+        var author = body(created);
+        String roomId = author.at("/state/id").asText();
+        String room = "/api/rooms/" + roomId;
+        String publish = catalog + "/" + roomId + "/publish";
+        assertThat(author.at("/state/broadcast").asBoolean()).isTrue();
+        assertThat(author.at("/state/visibility").asText()).isEqualTo("public");
+        assertThat(roomMapper.room(roomId).visibility()).isEqualTo("private");
+        assertThat(author.path("inviteToken").isNull()).isTrue();
+        assertThat(get(catalog, "").statusCode()).isEqualTo(401);
+        assertThat(get("/api/studio/lobby?scope=public", first).body()).doesNotContain(roomId);
+        assertThat(post(room + "/join-public", Map.of(), first).statusCode()).isEqualTo(404);
+        assertThat(post(room + "/invitations", Map.of("role", "listener", "minutes", 0, "maxUses", 1), owner)
+                .statusCode()).isEqualTo(403);
+        assertThat(post(publish, Map.of(), owner).statusCode()).isEqualTo(409);
+
+        var started = body(post(room + "/start", Map.of(), owner));
+        String round = started.path("roundId").asText();
+        String roundPath = "/api/rounds/" + round;
+        var recording = body(post(roundPath + "/task",
+                Map.of("expectedVersion", started.path("roundVersion").asLong()), owner));
+        var fixture = new RecordingFixture(room, round, owner, first, recording.path("version").asLong());
+        var committed = uploadForProcessing(fixture, "speaker", owner, fixture.version(), true);
+        awaitTranscript(roundPath + "/speaker-transcript", owner);
+        long version = committed.at("/round/version").asLong();
+        assertThat(post(publish, Map.of(), owner).statusCode()).isEqualTo(409);
+        assertThat(post(roundPath + "/points/confirm", Map.of("expectedVersion", version, "points", List.of()), owner)
+                .statusCode()).isEqualTo(400);
+        assertThat(post(roundPath + "/points/confirm", Map.of("expectedVersion", version, "points", List.of(
+                Map.of("category", "事件", "text", "周六和家人见面"),
+                Map.of("category", "时间", "text", "周日早上出门"))), owner).statusCode()).isEqualTo(200);
+        assertThat(post(publish, Map.of(), first).statusCode()).isEqualTo(404);
+        String publication = body(post(publish, Map.of(), owner)).path("id").asText();
+        assertThat(body(post(publish, Map.of(), owner)).path("id").asText()).isEqualTo(publication);
+        assertThat(body(get(room, owner)).path("broadcastPublished").asBoolean()).isTrue();
+        assertThat(post(room + "/leave", Map.of(), owner).statusCode()).isEqualTo(409);
+        assertThat(get(catalog, first).body()).contains(publication, "广播练习").doesNotContain(round);
+
+        String attempts = catalog + "/" + publication + "/attempts";
+        String firstId = body(post(attempts, Map.of(), first)).path("id").asText();
+        String secondId = body(post(attempts, Map.of(), second)).path("id").asText();
+        assertThat(firstId).isNotBlank().isNotEqualTo(secondId);
+        assertThat(body(post(attempts, Map.of(), first)).path("id").asText()).isEqualTo(firstId);
+        String firstPath = "/api/studio/broadcast-attempts/" + firstId;
+        String secondPath = "/api/studio/broadcast-attempts/" + secondId;
+        var listening = body(get(firstPath, first));
+        assertThat(listening.path("status").asText()).isEqualTo("listening");
+        assertThat(listening.path("report").isNull()).isTrue();
+        assertThat(listening.has("sourceTranscript")).isFalse();
+        assertThat(listening.has("keywordHints")).isFalse();
+        var playback = HTTP.send(HttpRequest.newBuilder(URI.create(listening.path("sourceAudioUrl").asText())).GET().build(),
+                HttpResponse.BodyHandlers.discarding());
+        assertThat(playback.statusCode()).isEqualTo(200);
+        assertThat(get(firstPath, second).statusCode()).isEqualTo(404);
+        assertThat(postBroadcastAudio(firstPath, second)).isEqualTo(404);
+        assertThat(postBroadcastAudio(firstPath, first)).isEqualTo(202);
+        assertThat(postBroadcastAudio(firstPath, first)).isEqualTo(202);
+        assertThat(body(get(firstPath, first)).path("status").asText()).isEqualTo("pending");
+        broadcastWorker.runOne();
+        var report = body(get(firstPath, first));
+        assertThat(report.path("status").asText()).isEqualTo("ready");
+        assertThat(report.at("/report/level").asInt()).isEqualTo(3);
+        assertThat(report.at("/report/covered/0").asText()).isEqualTo("周六和家人见面");
+        assertThat(report.at("/report/missing/0").asText()).isEqualTo("周日早上出门");
+        assertThat(report.path("sourceTranscript").asText()).isEqualTo("演示转写：周六先看望家人，再决定是否聚餐。");
+        assertThat(report.at("/report/retellTranscript").asText()).isEqualTo("演示转写：周六和家人见面，再讨论聚餐安排。");
+        assertThat(body(get(secondPath, second)).path("status").asText()).isEqualTo("listening");
+        assertThat(get(firstPath, second).statusCode()).isEqualTo(404);
+        assertThat(postBroadcastAudio(secondPath, second)).isEqualTo(202);
+        broadcastWorker.runOne();
+        assertThat(body(get(secondPath, second)).path("status").asText()).isEqualTo("ready");
+    }
 
     @Test void lobbyDiscoveryDoesNotGrantAccessAndConcurrentJoinsShareOneSeat() throws Exception {
         String host = session(), guest = session(), other = session();
@@ -1253,6 +1333,20 @@ class RoomFlowTest {
         return HTTP.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", mime).PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build(),
                 HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    private int postBroadcastAudio(String attempt, String cookie) throws Exception {
+        String boundary = UUID.randomUUID().toString();
+        var body = HttpRequest.BodyPublishers.concat(
+                HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\n"
+                        + "Content-Disposition: form-data; name=\"recording\"; filename=\"retell.wav\"\r\n"
+                        + "Content-Type: audio/wav\r\n\r\n"),
+                HttpRequest.BodyPublishers.ofByteArray(sampleWave((short) 200)),
+                HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n"));
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + attempt + "/audio"))
+                .timeout(Duration.ofSeconds(10)).header("Origin", ORIGIN).header("Cookie", cookie)
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary).POST(body);
+        return HTTP.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
     private HttpResponse<String> get(String path, String cookie) throws Exception {

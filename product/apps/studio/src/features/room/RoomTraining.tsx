@@ -4,6 +4,7 @@ import { trackListenerEngagement } from '../../../../web/src/listener-engagement
 import { Icon } from '../../Shell.tsx';
 import Recorder from '../audio/Recorder.tsx';
 import RoomAudio from '../audio/RoomAudio.tsx';
+import { ListenBeforeRetellPanel } from '../audio/ListenBeforeRetell.tsx';
 import RoomPoints, { KeywordHints } from './RoomPoints.tsx';
 import RoomReview from './RoomReview.tsx';
 import { roleNames, RoomError, roomRequest, submitRoomAudio, type Room, type Seat } from './room-api.ts';
@@ -50,11 +51,11 @@ export default function RoomTraining(props: Props) {
   const [focus, setFocus] = useState('');
   const [taskRound, setTaskRound] = useState<string | null>(null);
   const [handedOff, setHandedOff] = useState<string | null>(null);
-  const [heardRound, setHeardRound] = useState<string | null>(null);
+  const [retellRound, setRetellRound] = useState<string | null>(null);
   const [dismissedReport, setDismissedReport] = useState<string | null>(null);
-  const [capturing, setCapturing] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const player = useRef<HTMLAudioElement>(null);
+  const stopOriginal = useRef<(() => void) | null>(null);
   const tracker = useRef<ReturnType<typeof trackListenerEngagement> | null>(null);
   const leaveDialog = useRef<HTMLDialogElement>(null);
 
@@ -130,6 +131,10 @@ export default function RoomTraining(props: Props) {
     if (room?.stage === 'LISTENER_CLARIFICATION' || room?.stage === 'MUTUAL_CONFIRM') heading.current?.focus();
   }, [room?.stage]);
 
+  useEffect(() => {
+    if (retellRound) heading.current?.focus({ preventScroll: true });
+  }, [retellRound]);
+
   async function run(action: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true;
@@ -155,6 +160,12 @@ export default function RoomTraining(props: Props) {
       after?.();
     });
   }
+
+  const newAsyncExpression = room?.mode === 'async' && room.you.owner && room.you.role === 'speaker'
+    && room.status === 'WAITING' && !room.roundId ? room.id : null;
+  useEffect(() => {
+    if (newAsyncExpression) action('start');
+  }, [newAsyncExpression]);
 
   async function beginRecording(kind: Seat) {
     const current = snapshot.current;
@@ -209,12 +220,13 @@ export default function RoomTraining(props: Props) {
 
   const sameDevice = isSameDevice(room.mode);
   const asyncMode = room.mode === 'async';
+  const broadcasting = room.broadcast === true;
   const role = room.reportRole ?? (sameDevice ? room.activeSeat : null) ?? room.you.role;
   const waiting = room.status === 'WAITING' && (room.stage !== 'ARCHIVED' || dismissedReport === room.roundId);
   const orphaned = waiting && room.mode === 'sync' && room.you.owner && room.you.role === 'listener' && !room.members.some(member => member.role === 'speaker');
-  const canInvite = !sameDevice && room.you.owner && !orphaned && (waiting ||
+  const canInvite = !sameDevice && !broadcasting && room.you.owner && !orphaned && (waiting ||
     (asyncMode && ['TASK', 'SPEAKER_RECORDING', 'KEYPOINT_CONFIRM', 'ASYNC_PENDING'].includes(room.stage ?? '') && !room.members.some(member => member.role === 'listener')));
-  const step = roomStep(room.stage, taskRound === room.roundId && taskRound !== null, waiting);
+  const step = roomStep(room.stage, asyncMode || taskRound === room.roundId && taskRound !== null, waiting);
   const currentRound = room.roundId;
   const currentVersion = room.roundVersion;
   const regularInvitation = asyncMode ? 'listener' : inviteRole;
@@ -254,23 +266,36 @@ export default function RoomTraining(props: Props) {
     });
   }
 
+  async function publish() {
+    if (!room) return;
+    await roomRequest(`/api/studio/broadcasts/${room.id}/publish`, {});
+    await refresh(room.id);
+  }
+
   let title: string = roomSteps[step] ?? '本轮训练';
   let content: ReactNode;
-  if (waiting) {
-    title = orphaned ? '搭档已离开' : sameDevice || asyncMode && room.you.role === 'speaker' ? '准备开始本轮' : '准备好，慢慢开始';
+  if (waiting && asyncMode && room.you.role === 'speaker') {
+    title = '录制表达留言';
+    content = <div className="space-y-4 p-6">
+      {cancelled && <p role="status">{cancelled}</p>}
+      {busy || (!error && newAsyncExpression) ? <p role="status">正在打开录音页…</p>
+        : <button className="primary-button" onClick={start}>{error ? '重试打开录音页' : '录制新留言'}</button>}
+    </div>;
+  } else if (waiting) {
+    title = orphaned ? '搭档已离开' : sameDevice ? '准备开始本轮' : '准备好，慢慢开始';
     const canStart = sameDevice || asyncMode || (room.you.ready && room.members.some(member => member.role === 'listener' && member.ready));
     content = <div className="space-y-4 p-6">
       {cancelled && <p role="status">{cancelled}</p>}
       <p className="text-sm text-[#69746f]">{orphaned ? '关闭当前房间后，可沿用本轮设置创建新房间。' : sameDevice
         ? '座位 A 先表达。确认重点后，把设备交给座位 B。' : asyncMode
-          ? room.you.role === 'speaker' ? '先录下表达并确认重点，搭档稍后打开留言。' : waitingForExpression
+          ? waitingForExpression
           : '表达者和复述者都准备好后，由表达者开始本轮。'}</p>
       {orphaned && <button className="primary-button" disabled={busy} onClick={() => leaveDialog.current?.showModal()}>关闭并重新创建</button>}
       {!orphaned && !sameDevice && !asyncMode && role !== 'observer' && <button className="secondary-button" disabled={busy} onClick={() => action('ready', { ready: !room.you.ready })}>{room.you.ready ? '取消准备' : '准备好了'}</button>}
       {!orphaned && room.you.role === 'speaker' && <button className="primary-button" disabled={busy || !canStart} onClick={start}>开始本轮 <Icon name="arrow" size={15} /></button>}
     </div>;
   } else if (currentRound && currentVersion !== null) {
-    if (room.stage === 'TASK' && taskRound !== currentRound) {
+    if (room.stage === 'TASK' && !asyncMode && taskRound !== currentRound) {
       title = '定一个小任务';
       content = room.you.role === 'speaker' ? <form className="space-y-4 p-6" onSubmit={event => { event.preventDefault(); setTaskRound(currentRound); }}>
         {room.previousPractice && <p>上轮采纳的建议 · 完整复述 {room.previousPractice.complete}/{room.previousPractice.total}</p>}
@@ -285,37 +310,48 @@ export default function RoomTraining(props: Props) {
     } else if (room.stage === 'KEYPOINT_CONFIRM') {
       title = '确认文字与重点';
       content = room.you.role === 'speaker' ? <RoomPoints key={currentRound} roundId={currentRound} version={currentVersion} asyncMode={asyncMode} sameDevice={sameDevice}
-        onChanged={() => refresh(room.id)} /> : <p className="p-6" role="status">{waitingForExpression}</p>;
+        onPublish={broadcasting ? publish : undefined} onChanged={() => refresh(room.id)} /> : <p className="p-6" role="status">{waitingForExpression}</p>;
     } else if (room.stage === 'ASYNC_PENDING') {
-      title = role === 'listener' ? '收到一条练习留言' : '等待搭档复述';
-      content = <div className="space-y-4 p-6">{role === 'listener'
-        ? <><p>打开后可以听表达录音并录下你的复述。</p><button className="primary-button" disabled={busy} onClick={() => void run(async () => {
-          await roomRequest(`/api/rounds/${currentRound}/open-message`, { expectedVersion: currentVersion });
-          await refresh(room.id);
-        })}>打开留言，开始复述</button></>
-        : <p role="status">留言已送达训练室，等待复述者打开。</p>}</div>;
+      title = broadcasting ? room.broadcastPublished ? '留言已发布' : '发布留言'
+        : role === 'listener' ? '收到一条练习留言' : '等待搭档复述';
+      if (broadcasting) {
+        content = <div className="space-y-4 p-6">
+          {room.broadcastPublished ? <><p>这条留言已在广场开放练习。</p>
+            <button className="primary-button" onClick={exitToLobby}>返回广场</button></>
+            : <button className="primary-button" disabled={busy} onClick={() => void run(publish)}>发布到广场</button>}
+        </div>;
+      } else {
+        content = <div className="space-y-4 p-6">{role === 'listener'
+          ? <><p>打开后可以听表达录音并录下你的复述。</p><button className="primary-button" disabled={busy} onClick={() => void run(async () => {
+            await roomRequest(`/api/rounds/${currentRound}/open-message`, { expectedVersion: currentVersion });
+            await refresh(room.id);
+          })}>打开留言</button></>
+          : <p role="status">留言已送达训练室，等待复述者打开。</p>}</div>;
+      }
     } else if (room.stage === 'LISTENER_RETELL') {
-      title = '请先听，再用自己的话复述';
+      title = retellRound === currentRound ? '用自己的话复述' : '听表达录音';
       if (sameDevice && handedOff !== currentRound) {
         title = '交棒到座位 B';
-        content = <div className="space-y-4 p-6"><p>请把设备交给复述者，先听录音，再用自己的话说。</p>
+        content = <div className="space-y-4 p-6"><p>请把设备交给复述者。</p>
           <button className="primary-button" onClick={() => setHandedOff(currentRound)}>{room.teen?.role === 'listener' ? `确认交棒给 ${room.teen.nickname}` : '确认交棒'}</button></div>;
       } else if (role === 'speaker') {
         content = <p className="p-6" role="status">等待复述者提交录音。</p>;
       } else {
-        const heard = heardRound === currentRound;
-        content = <>
-          <div className={`flex flex-col items-center gap-4 px-6 text-center ${heard ? 'pt-5' : 'py-12'}`}>
-            {!heard && <><span className="grid h-24 w-24 place-items-center rounded-full bg-[#dfeee8] text-[#286657]"><Icon name="headphones" size={31} /></span>
-              <div><h3 className="text-xl font-semibold">先完整听一遍</h3><p className="mt-2 text-sm text-[#69746f]">原文已隐藏，听完后开始复述。</p></div></>}
-            {room.speakerAudioId ? <RoomAudio key={room.speakerAudioId} roundId={currentRound} audioId={room.speakerAudioId}
-              audioRef={node => { player.current = node; tracker.current?.attach(node); }} tracked={role === 'listener'} buttonOnly={role === 'observer'}
-              blocked={capturing} onHeard={() => setHeardRound(currentRound)} /> : <p role="status">暂时无法取得表达录音。</p>}
-            {room.retellStyle === 'keywords' && <KeywordHints key={currentRound} roundId={currentRound} observer={role === 'observer'} />}
-          </div>
-          {role === 'listener' && (heard || !room.speakerAudioId) && <Recorder key={`${currentRound}:listener`} maxSeconds={room.durationSeconds}
+        content = <>{role === 'listener' && retellRound === currentRound
+          ? <Recorder key={`${currentRound}:listener`} maxSeconds={room.durationSeconds}
             heading="现在，用自己的话复述" onBegin={() => beginRecording('listener')} onSubmit={(blob, version, key) => upload('listener', currentRound, blob, version, key)}
-            onRecordingStarted={() => tracker.current?.record()} onCaptureChange={active => { if (active) player.current?.pause(); setCapturing(active); }} />}
+            onRecordingStarted={() => tracker.current?.record()} />
+          : <ListenBeforeRetellPanel description={role === 'observer' ? '可收听表达录音。' : undefined} onContinue={role === 'listener' ? () => {
+            stopOriginal.current?.();
+            setRetellRound(currentRound);
+          } : undefined}>
+            {room.speakerAudioId ? <RoomAudio key={room.speakerAudioId} roundId={currentRound} audioId={room.speakerAudioId}
+              audioRef={node => { player.current = node; tracker.current?.attach(node); }} stopRef={stopOriginal}
+              tracked={role === 'listener'} buttonOnly={role === 'observer'} /> : <p role="status">暂时无法取得表达录音。</p>}
+          </ListenBeforeRetellPanel>}
+          {room.retellStyle === 'keywords' && <div className="flex flex-wrap justify-center gap-3 px-5 pb-5">
+            <KeywordHints key={currentRound} roundId={currentRound} observer={role === 'observer'} />
+          </div>}
         </>;
       }
     } else if (room.stage === 'COMPARING') {
@@ -328,11 +364,13 @@ export default function RoomTraining(props: Props) {
         {room.stage === 'ARCHIVED' && role === 'observer' ? <p className="p-6">本轮已结束。</p>
           : <RoomReview key={currentRound} roundId={currentRound} stage={room.stage} version={currentVersion} role={role} sameDevice={sameDevice} onChanged={() => refresh(room.id)} />}
         {room.stage === 'ADVICE' && room.you.role === 'speaker' && <div className="px-6 pb-6"><button className="primary-button" disabled={busy} onClick={() => action('next-round', { roundId: currentRound, expectedVersion: currentVersion })}>归档本轮并查看报告 <Icon name="arrow" size={15} /></button></div>}
-        {room.stage === 'ARCHIVED' && <div className="px-6 pb-6"><button className="primary-button" onClick={() => {
+        {room.stage === 'ARCHIVED' && <div className="flex flex-wrap gap-3 px-6 pb-6">
+          <button className="primary-button" onClick={exitToLobby}>返回广场</button>
+          {room.you.owner && <button className="secondary-button" onClick={() => {
           setDismissedReport(currentRound);
           setInvite('');
           setSharing(false);
-        }}>{sameDevice ? '再练一轮' : '返回训练室，准备下一轮'} <Icon name="arrow" size={15} /></button></div>}
+          }}>再练一轮 <Icon name="arrow" size={15} /></button>}</div>}
       </>;
     }
   }
@@ -342,7 +380,7 @@ export default function RoomTraining(props: Props) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button className="back-link" onClick={exitToLobby}>← 回广场</button>
         <p className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs shadow-sm"><i className="h-2 w-2 rounded-full bg-[#4d9b83]" />{modeNames[room.mode]} · {room.visibility === 'public' ? '公开房间' : '私密房间'}</p>
-        {!orphaned && <button className="text-button" onClick={() => leaveDialog.current?.showModal()}>{room.you.owner ? '关闭训练室' : '离开训练室'}</button>}
+        {!orphaned && !room.broadcastPublished && <button className="text-button" onClick={() => leaveDialog.current?.showModal()}>{room.you.owner ? '关闭训练室' : '离开训练室'}</button>}
       </div>
       <ol aria-label="本轮训练进度" className="mx-auto mt-7 flex max-w-3xl items-center">
         {roomSteps.map((label, index) => <li key={label} aria-current={index === step ? 'step' : undefined} className={`flex items-center last:flex-none ${index < roomSteps.length - 1 ? 'flex-1' : ''}`}>
@@ -363,8 +401,8 @@ export default function RoomTraining(props: Props) {
         </section>
         <aside className="space-y-4">
           <section className="card divide-y divide-[#e8ebe6] px-5">
-            {(['speaker', 'listener', 'observer'] as const).filter(seat => seat !== 'observer'
-              || room.members.some(member => member.role === 'observer')).map((seat: Role) => {
+            {(['speaker', 'listener', 'observer'] as const).filter(seat => broadcasting ? seat === 'speaker'
+              : seat !== 'observer' || room.members.some(member => member.role === 'observer')).map((seat: Role) => {
               const member = room.members.find(item => item.role === seat);
               const nick = sameDevice ? (room.teen ? (room.teen.role === seat ? room.teen.nickname : '家长') : '你自己') : member?.nickname;
               return <div className="flex items-center gap-3 py-4" key={seat}>
@@ -380,11 +418,11 @@ export default function RoomTraining(props: Props) {
             <p className="mt-3 flex items-center gap-2 text-xs text-[#69746f]"><Icon name="headphones" size={15} />{room.retellStyle === 'keywords' ? '关键词辅助' : '纯听觉复述'}</p>
             {!!focus.trim() && room.you.role === 'speaker' && <p className="mt-3 flex items-center gap-2 break-all text-xs text-[#69746f]"><Icon name="target" size={15} />{focus}</p>}
           </section>
-          {!sameDevice && room.you.owner && <section className="card space-y-3 p-5">
+          {!sameDevice && !broadcasting && room.you.owner && <section className="card space-y-3 p-5">
             <h2 className="text-sm font-semibold">房间设置</h2>
-            <label className="field-label">房间可见性<select className="room-input mt-2" value={room.visibility} disabled={busy}
+            {!asyncMode && <label className="field-label">房间可见性<select className="room-input mt-2" value={room.visibility} disabled={busy}
               onChange={event => action('visibility', { visibility: event.target.value, expectedVersion: room.version })}>
-              <option value="public">公开房间</option><option value="private">私密房间</option></select></label>
+              <option value="public">公开房间</option><option value="private">私密房间</option></select></label>}
             {canInvite && <><button className="secondary-button" onClick={() => setSharing(value => !value)} aria-expanded={sharing}>邀请搭档</button>
               {sharing && <div className="space-y-3">
                 {!asyncMode && <label className="field-label">邀请角色<select className="room-input mt-1" value={inviteRole} onChange={event => {

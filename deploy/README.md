@@ -1,8 +1,8 @@
-# 蜗牛回声训练室 V2.1.1 发布入口
+# 回声训练室发布入口
 
 发布使用 [Vue 与 Spring Boot 部署说明](../server-java/README.md) 中的同源 Docker 镜像、MySQL 和私有对象存储。构建、预发布、真机验收和切换条件见 [整机验证清单](../server-java/PRE-DEVICE-VERIFICATION.md)。
 
-当前线上版本的镜像、迁移与恢复信息见 [V2.1.1 发布记录](V2.1.1-RELEASE.md)。
+[V2.1.1 发布记录](V2.1.1-RELEASE.md)记录了现有 VPS 入口与此前的恢复流程。
 
 正式地址为 [蜗牛回声训练室](https://47.239.63.61.sslip.io/)，发布沿用 `Caddyfile.v1.2.1` 中的 HTTPS 入口。首次 VPS 切换、恢复及清理见 [V1.2.1 执行记录](V1.2.1-CUTOVER-REVIEW.md)。
 
@@ -20,7 +20,7 @@ CI 的 Maven 从与构建器相同的官方 `maven:3.9.16-eclipse-temurin-21` �
 
 ### React 外壳入口
 
-同源镜像在 `/studio/` 提供附件外壳的「创建」和「训练」入口。双人练习的立即开始与稍后开始分别建 `sync`、`async` 房间。双座位自练与机器练习各使用自己的入口。两个前端共用 Java 会话、录音、分析与报告 API。预发布中可从旧入口和新入口分别加入同一测试房间。
+同源镜像在 `/studio/` 提供「创建」和「训练」入口。新建双人练习采用异步留言。公开留言发布后可在广场参与，私密留言通过邀请加入。双座位自练与机器练习各使用自己的入口。两个前端共用 Java 会话、录音、分析与报告 API。
 
 新建双人房默认公开，可在创建页选私密。要演练切换根入口，在候选实例设置 `STUDIO_ROOT_ENABLED=true` 并重启，再验证旧邀请和房间链接。恢复旧首页时将该变量设为 `false` 并重启。`STUDIO_PUBLIC_LOBBY_ENABLED=false` 同时关闭公开列表和公开加入，已加入的成员和私密邀请仍可继续训练。`/studio/` 可继续打开个人练习房和报告。
 
@@ -60,4 +60,4 @@ node tests/studio-rounds.browser.mjs
 Remove-Item Env:ECHO_STUDIO_LIVE_WAV
 ```
 
-旧版 Node 联调脚本 `fullstack-smoke.mjs` 保留供历史回查。V2.1.1 的发布构建使用 `server-java/Dockerfile`。
+旧版 Node 联调脚本 `fullstack-smoke.mjs` 保留供历史回查。发布构建使用 `server-java/Dockerfile`。

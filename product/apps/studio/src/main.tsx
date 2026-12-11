@@ -14,6 +14,7 @@ import './style.css';
 
 const RoomTraining = lazy(() => import('./features/room/RoomTraining.tsx'));
 const MaterialPractice = lazy(() => import('./features/practice/MaterialPractice.tsx'));
+const BroadcastPractice = lazy(() => import('./features/broadcast/BroadcastPractice.tsx'));
 const RoomReport = lazy(() => import('./features/review/RoomReport.tsx'));
 const PracticeReportById = lazy(() => import('./features/practice/MaterialPractice.tsx').then(module => ({
   default: module.PracticeReportById,
@@ -106,12 +107,19 @@ function Studio() {
   const machineRecord = new URLSearchParams(location.search).get('source') === 'practice';
   const selectedRecord = requestedRecord ? records.find(record => record.id === requestedRecord) : records[0];
 
+  useEffect(() => {
+    if (route.page !== 'home' || location.hash !== '#lobby-title') return;
+    const lobbyTitle = document.getElementById('lobby-title');
+    lobbyTitle?.focus({ preventScroll: true });
+    lobbyTitle?.scrollIntoView({ block: 'start' });
+  }, [route]);
+
   function remember(id: string) {
     sessionStorage.setItem(recentKey, id);
     setRecentId(id);
   }
 
-  function go(page: Page, room?: string, practice = false, record?: string, mine = false) {
+  function go(page: Page, room?: string, practice = false, record?: string, lobby = false, attemptId?: string) {
     if (!mayDiscardRecording(workflowArea.current)) return;
     const url = new URL(location.pathname, location.href);
     const roomId = practice ? undefined : page === 'feedback' ? room ?? recentRoom?.id : room;
@@ -121,7 +129,8 @@ function Studio() {
       url.searchParams.set('record', record);
       if (practice) url.searchParams.set('source', 'practice');
     } else if (practice) url.searchParams.set('practice', room ?? '1');
-    if (mine) url.searchParams.set('lobby', 'mine');
+    if (attemptId) url.searchParams.set('broadcast', attemptId);
+    if (lobby) url.hash = 'lobby-title';
     history.pushState(null, '', url);
     currentUrl.current = location.href;
     setRoomNotice('');
@@ -195,12 +204,13 @@ function Studio() {
 
   const training = route.page === 'training' || route.page === 'feedback';
   const needsSession = loginRequested || ['create', 'training', 'feedback', 'history', 'report'].includes(route.page);
-  const hasTraining = Boolean(route.roomId || route.invite || route.practice);
+  const hasTraining = Boolean(route.roomId || route.invite || route.practice || route.broadcastAttemptId);
   const invitation = route.invite ? new URLSearchParams(location.hash.slice(1)).get('invite') : null;
   const returnToLobby = () => go('home', undefined, false, undefined, true);
   const lobby = <LobbyPanel key={session?.id ?? 'guest'} {...(session ? { account: session.id } : {})}
     initialScope={new URLSearchParams(location.search).get('lobby') === 'mine' ? 'mine' : 'public'}
     onLogin={promptLogin} onCreate={() => createFrom('家庭日常')}
+    onBroadcast={id => go('training', undefined, false, undefined, false, id)}
     onOpen={(id, machine) => go('training', id, machine)} />;
   return <AppShell page={route.page} setPage={go} nickname={session?.nickname}
     onAccount={session ? () => void logout() : promptLogin}>
@@ -223,7 +233,9 @@ function Studio() {
     {session && training && hasTraining && <div ref={workflowArea}>
       {roomNotice && <p className="narrow-wrap text-red-800" role="alert">{roomNotice}</p>}
       <Suspense fallback={<p role="status">正在打开训练…</p>}>
-        {route.practice
+        {route.broadcastAttemptId
+          ? <BroadcastPractice key={route.broadcastAttemptId} id={route.broadcastAttemptId} onExit={returnToLobby} />
+          : route.practice
           ? <MaterialPractice key={route.practiceRoomId ?? 'practice'} roomId={route.practiceRoomId} onExit={returnToLobby}
               onArchived={() => setActivityRefresh(value => value + 1)} />
           : <RoomTraining key={route.roomId ?? invitation ?? 'room'} roomId={route.roomId}
@@ -247,7 +259,7 @@ function Studio() {
         <PracticeReportById key={requestedRecord ?? selectedRecord!.id} analysisId={requestedRecord ?? selectedRecord!.id} onExit={returnToLobby} />
       </Suspense> : requestedRecord || selectedRecord ? <Suspense fallback={<p role="status">正在读取本轮报告…</p>}>
           <RoomReport key={requestedRecord ?? selectedRecord!.id} id={requestedRecord ?? selectedRecord!.id}
-            records={records} onHome={() => go('home')} onCreate={() => createFrom('家庭日常')} onTraining={id => go('training', id)}
+            records={records} onHome={returnToLobby} onCreate={() => createFrom('家庭日常')} onTraining={id => go('training', id)}
             {...(selectedRecord ? { role: selectedRecord.role, version: selectedRecord.version,
               sameDevice: ['solo', 'teen'].includes(selectedRecord.mode) } : {})} />
         </Suspense> : <p className="card p-6">{activity ? '暂无可查看的报告。' : '正在读取训练记录…'}</p>}
