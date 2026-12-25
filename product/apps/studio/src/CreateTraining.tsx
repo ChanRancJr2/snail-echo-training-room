@@ -30,7 +30,7 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
   const [topic, setTopic] = useState(preset?.topic ?? initialTopic);
   const [durationSeconds, setDuration] = useState(preset?.durationSeconds ?? 120);
   const [retellStyle, setStyle] = useState<'auditory' | 'keywords'>(preset?.retellStyle ?? 'auditory');
-  const [privacy, setPrivacy] = useState<Visibility>(preset?.visibility ?? 'public');
+  const [privacy, setPrivacy] = useState<Visibility>(preset?.visibility ?? 'private');
   const [materialId, setMaterial] = useState(materials[0]!.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

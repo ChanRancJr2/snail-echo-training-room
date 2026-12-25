@@ -30,8 +30,8 @@ export function StudioHome({ nickname, activity, onStartGuide, guideBusy, guideE
     <section className="grid gap-5 xl:grid-cols-[1.7fr_1fr]">
       <div className="hero-card relative overflow-hidden" aria-labelledby="beginner-title">
         <div className="relative z-10 max-w-md">
-          <span className="seat-badge peach"><Icon name="spark" size={14} />新手引导</span>
-          <h2 id="beginner-title" className="mt-5 text-[28px] font-semibold leading-tight tracking-tight text-[#3d372f]">从一句话，<br />开始认真听见</h2>
+          <h2 id="beginner-title" className="text-[32px] font-bold leading-tight tracking-tight text-[#3d372f] sm:text-[40px]">新手引导</h2>
+          <p className="mt-4 text-lg font-medium leading-relaxed text-[#766d64] sm:text-xl">从一句话，开始认真听见</p>
           <p className="mt-4 max-w-xs text-sm leading-7 text-[#766d64]">听机器说一句话，用自己的话复述，再看看反馈。轻松走完你的第一轮。</p>
           <ol className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[#766d64]" aria-label="新手练习流程">
             {['听一句', '试着复述', '看看反馈'].map((step, index) => <li key={step} className="flex items-center gap-1.5"><span className="grid h-5 w-5 place-items-center rounded-full bg-white/70">{index + 1}</span>{step}</li>)}
