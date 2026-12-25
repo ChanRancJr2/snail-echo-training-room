@@ -55,8 +55,9 @@ try {
   await owner.waitForURL(url => url.searchParams.has('room'));
   await owner.getByRole('button', { name: '开始录音', exact: true }).waitFor();
   await owner.goto(entry);
-  await owner.getByRole('heading', { name: text, exact: true }).waitFor();
-  await button(owner, '继续训练').click();
+  await button(owner, '我的房间').click();
+  const createdRoom = owner.locator('[data-room-id]').filter({ hasText: text });
+  await createdRoom.getByRole('button', { name: '打开', exact: true }).click();
   await owner.waitForURL(url => url.searchParams.has('room'));
   await button(owner, '关闭训练室').click();
   await button(owner, '确认关闭').click();

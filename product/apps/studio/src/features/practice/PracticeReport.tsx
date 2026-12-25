@@ -6,6 +6,7 @@ import { accuracy, dateLabel, manualAccuracy, recordTitle, type TrainingRecord }
 import { ApiError, request } from '../../training-api.ts';
 import { adviceSource, comparisonSource, readPracticeAdvice, readPracticeReport } from './practice-api.ts';
 import type { PracticeReport } from './practice-api.ts';
+import { PracticeReplay } from './PracticeReplay.tsx';
 
 type LegacyPracticeReport = {
   record: TrainingRecord;
@@ -14,11 +15,12 @@ type LegacyPracticeReport = {
   listenerSelfTags: string[] | null;
 };
 
-export function PracticeReportById({ analysisId, onExit }: { analysisId: string; onExit: () => void }) {
-  return <ReportLoader key={analysisId} analysisId={analysisId} onExit={onExit} />;
+type ReportPageProps = { analysisId: string; onExit: () => void; onReplay: (id: string) => void };
+export function PracticeReportById(props: ReportPageProps) {
+  return <ReportLoader key={props.analysisId} {...props} />;
 }
 
-function ReportLoader({ analysisId, onExit }: { analysisId: string; onExit: () => void }) {
+function ReportLoader({ analysisId, onReplay }: ReportPageProps) {
   const [report, setReport] = useState<PracticeReport | null>(null);
   const [legacy, setLegacy] = useState<LegacyPracticeReport | null>(null);
   const [error, setError] = useState('');
@@ -48,15 +50,15 @@ function ReportLoader({ analysisId, onExit }: { analysisId: string; onExit: () =
   }, [analysisId, retry]);
 
   return <div className="mx-auto max-w-4xl px-4 py-7 sm:px-8">
-    <button type="button" className="back-link mb-4 min-h-8" onClick={onExit}>← 返回广场</button>
-    {report && <PracticeReportView report={report} clip={null} />}
+    {report && <PracticeReportView report={report} clip={null} onReplay={onReplay} />}
     {legacy && <section className="card p-6">
       <h1 className="page-title">{recordTitle(legacy.record)} · 复盘报告</h1>
       <p className="mt-3 text-sm">历史记录保留了这轮训练的摘要。</p>
       <p className="mt-2 text-sm">准确率 {accuracy(legacy.record)} · {dateLabel(legacy.record.date)}</p>
       <p className="mt-2 text-sm">建议{legacy.accepted ? '已采纳' : '未采纳'}</p>
-      {legacy.retellTags?.length ? <p className="mt-2 text-sm">复述偏差：{legacy.retellTags.join('、')}</p> : null}
+      {legacy.retellTags?.length ? <p className="mt-2 text-sm">复述反馈：{legacy.retellTags.join('、')}</p> : null}
       {legacy.listenerSelfTags?.length ? <p className="mt-2 text-sm">复述者自评：{legacy.listenerSelfTags.join('、')}</p> : null}
+      <PracticeReplay materialId={legacy.record.topic} durationSeconds={legacy.record.duration ?? 30} analysisId={analysisId} onReplay={onReplay} />
     </section>}
     {error && <div className="card p-6"><p role="alert" className="text-sm text-[#9a4c33]">{error}</p>
       <button type="button" className="secondary-button mt-3" onClick={() => { setError(''); setRetry(value => value + 1); }}>重试</button>
@@ -65,7 +67,7 @@ function ReportLoader({ analysisId, onExit }: { analysisId: string; onExit: () =
   </div>;
 }
 
-export function PracticeReportView({ report, clip }: { report: PracticeReport; clip: Blob | null }) {
+export function PracticeReportView({ report, clip, onReplay }: { report: PracticeReport; clip: Blob | null; onReplay: (id: string) => void }) {
   const [advice, setAdvice] = useState('');
   const [clipUrl, setClipUrl] = useState('');
   const points = report.points.map(point => ({ id: point.id, original: point.text }));
@@ -96,7 +98,7 @@ export function PracticeReportView({ report, clip }: { report: PracticeReport; c
       lines.push(`准确复述 ${review.accurate} / ${review.total}`, ...review.unselected.map(point =>
         `未勾选准确 · ${point.original}`));
     }
-    if (report.retellTags.length) lines.push(`复述偏差：${report.retellTags.join('、')}`);
+    if (report.retellTags.length) lines.push(`复述反馈：${report.retellTags.join('、')}`);
     if (report.listenerSelfTags?.length) lines.push(`复述者自评：${report.listenerSelfTags.join('、')}`);
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
@@ -121,7 +123,7 @@ export function PracticeReportView({ report, clip }: { report: PracticeReport; c
       <div>
         <h3 className="text-base font-semibold">复述核对</h3>
         <p className="mt-2 text-sm text-[#5d6963]">{review ? `${review.accurate} / ${review.total} 个要点准确` : '这份报告没有人工评定'}</p>
-        {report.retellTags.length > 0 && <p className="mt-2 text-sm">复述偏差：{report.retellTags.join('、')}</p>}
+        {report.retellTags.length > 0 && <p className="mt-2 text-sm">复述反馈：{report.retellTags.join('、')}</p>}
         {!!report.listenerSelfTags?.length && <p className="mt-2 text-sm">复述者自评：{report.listenerSelfTags.join('、')}</p>}
       </div>
     </div>
@@ -137,6 +139,7 @@ export function PracticeReportView({ report, clip }: { report: PracticeReport; c
       <audio controls className="w-full" aria-label="本次复述录音" src={clipUrl} preload="none" />
       <MaterialConsent analysisId={report.analysisId} clip={clip} />
     </div>}
+    <PracticeReplay materialId={report.materialId} durationSeconds={report.durationSeconds} analysisId={report.analysisId} onReplay={onReplay} />
   </section>;
 }
 

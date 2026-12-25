@@ -98,6 +98,7 @@ class RoomFlowTest {
         assertThat(post(room + "/invitations", Map.of("role", "listener", "minutes", 0, "maxUses", 1), owner)
                 .statusCode()).isEqualTo(403);
         assertThat(post(publish, Map.of(), owner).statusCode()).isEqualTo(409);
+        assertThat(post(room + "/replay-publication", Map.of(), owner).statusCode()).isEqualTo(409);
 
         var started = body(post(room + "/start", Map.of(), owner));
         String round = started.path("roundId").asText();
@@ -120,6 +121,32 @@ class RoomFlowTest {
         assertThat(body(get(room, owner)).path("broadcastPublished").asBoolean()).isTrue();
         assertThat(post(room + "/leave", Map.of(), owner).statusCode()).isEqualTo(409);
         assertThat(get(catalog, first).body()).contains(publication, "广播练习").doesNotContain(round);
+
+        String authorReplay = room + "/replay-publication";
+        assertThat(post(authorReplay, Map.of(), first).statusCode()).isEqualTo(403);
+        var firstDraft = post(authorReplay, Map.of(), owner);
+        assertThat(firstDraft.statusCode()).isEqualTo(201);
+        String firstDraftId = body(firstDraft).at("/state/id").asText();
+        assertThat(body(post(authorReplay, Map.of(), owner)).at("/state/id").asText()).isEqualTo(firstDraftId);
+        assertThat(post("/api/rooms/" + firstDraftId + "/leave", Map.of(), owner).statusCode()).isEqualTo(200);
+        String replacementId;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(() -> post(authorReplay, Map.of(), owner));
+            var b = executor.submit(() -> post(authorReplay, Map.of(), owner));
+            var next = a.get(10, TimeUnit.SECONDS);
+            var duplicate = b.get(10, TimeUnit.SECONDS);
+            assertThat(new Integer[]{next.statusCode(), duplicate.statusCode()}).containsExactlyInAnyOrder(201, 200);
+            replacementId = body(next).at("/state/id").asText();
+            assertThat(body(duplicate).at("/state/id").asText()).isEqualTo(replacementId);
+            assertThat(replacementId).isNotEqualTo(firstDraftId);
+            assertThat(body(next).at("/state/topic").asText()).isEqualTo("广播练习");
+            assertThat(body(next).at("/state/broadcast").asBoolean()).isTrue();
+            assertThat(body(next).at("/state/visibility").asText()).isEqualTo("public");
+            assertThat(body(next).path("inviteToken").isNull()).isTrue();
+        }
+        assertThat(body(post(authorReplay, Map.of(), owner)).at("/state/id").asText()).isEqualTo(replacementId);
+        assertThat(body(get(room, owner)).path("broadcastPublished").asBoolean()).isTrue();
+        assertThat(get(catalog, first).body()).contains(publication);
 
         String attempts = catalog + "/" + publication + "/attempts";
         String firstId = body(post(attempts, Map.of(), first)).path("id").asText();
@@ -154,6 +181,28 @@ class RoomFlowTest {
         assertThat(postBroadcastAudio(secondPath, second)).isEqualTo(202);
         broadcastWorker.runOne();
         assertThat(body(get(secondPath, second)).path("status").asText()).isEqualTo("ready");
+        assertThat(post(firstPath + "/replay", Map.of(), second).statusCode()).isEqualTo(404);
+        String replayId;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(() -> post(firstPath + "/replay", Map.of(), first));
+            var b = executor.submit(() -> post(firstPath + "/replay", Map.of(), first));
+            var next = a.get(10, TimeUnit.SECONDS);
+            var duplicate = b.get(10, TimeUnit.SECONDS);
+            assertThat(next.statusCode()).isEqualTo(200);
+            assertThat(duplicate.statusCode()).isEqualTo(200);
+            replayId = body(next).path("id").asText();
+            assertThat(body(duplicate).path("id").asText()).isEqualTo(replayId);
+        }
+        assertThat(replayId).isNotEqualTo(firstId);
+        String replayPath = "/api/studio/broadcast-attempts/" + replayId;
+        assertThat(body(get(replayPath, first)).path("status").asText()).isEqualTo("listening");
+        assertThat(body(get(firstPath, first)).path("report")).isEqualTo(report.path("report"));
+        assertThat(body(post(attempts, Map.of(), first)).path("id").asText()).isEqualTo(replayId);
+        assertThat(post(replayPath + "/replay", Map.of(), first).statusCode()).isEqualTo(409);
+        assertThat(postBroadcastAudio(replayPath, first)).isEqualTo(202);
+        broadcastWorker.runOne();
+        assertThat(body(get(replayPath, first)).path("status").asText()).isEqualTo("ready");
+        assertThat(body(get(firstPath, first)).path("report")).isEqualTo(report.path("report"));
     }
 
     @Test void lobbyDiscoveryDoesNotGrantAccessAndConcurrentJoinsShareOneSeat() throws Exception {
@@ -583,6 +632,63 @@ class RoomFlowTest {
         assertThat(post(room + "/leave", Map.of(), host).statusCode()).isEqualTo(200);
         assertThat(database.queryForObject("SELECT stage FROM rounds WHERE id = ?", String.class,
                 second.get("roundId").asText())).isEqualTo("CANCELLED");
+    }
+
+    @Test void archivedParticipantsReplayDirectlyWithoutRejoiningAndConcurrentRequestsShareOneRound() throws Exception {
+        for (String mode : List.of("sync", "async", "solo")) {
+            String host = session(), guest = "solo".equals(mode) ? host : session(), outsider = session();
+            var created = body(post("/api/rooms", Map.of("mode", mode, "createKey", UUID.randomUUID(),
+                    "visibility", "private", "topic", "续练任务", "durationSeconds", 60, "retellStyle", "keywords"), host));
+            String id = created.at("/state/id").asText(), room = "/api/rooms/" + id;
+            if (!"solo".equals(mode)) {
+                assertThat(post("/api/rooms/join", Map.of("token", created.get("inviteToken").asText()), guest).statusCode()).isEqualTo(200);
+            }
+            post(room + "/ready", Map.of("ready", true), host);
+            if ("sync".equals(mode)) post(room + "/ready", Map.of("ready", true), guest);
+            var first = body(post(room + "/start", Map.of(), host));
+            String firstId = first.get("roundId").asText();
+            if ("async".equals(mode)) {
+                database.update("UPDATE rounds SET stage = 'ASYNC_PENDING' WHERE id = ?", firstId);
+                assertThat(post("/api/rounds/" + firstId + "/open-message",
+                        Map.of("expectedVersion", first.get("roundVersion").asLong()), guest).statusCode()).isEqualTo(200);
+            }
+            database.update("UPDATE rounds SET stage = 'ADVICE', deadline_at = NULL WHERE id = ?", firstId);
+            var beforeArchive = body(get(room, host));
+            assertThat(post(room + "/replay", Map.of("roundId", firstId,
+                    "expectedVersion", beforeArchive.get("roundVersion").asLong()), host).statusCode()).isEqualTo(409);
+            var archived = body(post(room + "/next-round", Map.of("roundId", firstId,
+                    "expectedVersion", beforeArchive.get("roundVersion").asLong()), host));
+            var replay = Map.of("roundId", firstId, "expectedVersion", archived.get("roundVersion").asLong());
+            assertThat(post(room + "/replay", replay, outsider).statusCode()).isEqualTo(403);
+            assertThat(post(room + "/replay", Map.of("roundId", firstId,
+                    "expectedVersion", archived.get("roundVersion").asLong() - 1), host).statusCode()).isEqualTo(409);
+            JsonNode second;
+            try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+                var a = executor.submit(() -> post(room + "/replay", replay, guest));
+                var b = executor.submit(() -> post(room + "/replay", replay, host));
+                var firstResponse = a.get();
+                var secondResponse = b.get();
+                assertThat(firstResponse.statusCode()).isEqualTo(200);
+                assertThat(secondResponse.statusCode()).isEqualTo(200);
+                second = body(firstResponse);
+                assertThat(body(secondResponse).get("roundId")).isEqualTo(second.get("roundId"));
+            }
+            assertThat(second.get("roundId").asText()).isNotEqualTo(firstId);
+            assertThat(second.get("stage").asText()).isEqualTo("TASK");
+            assertThat(second.get("status").asText()).isEqualTo("ACTIVE");
+            assertThat(second.get("deadlineAt").isNull()).isTrue();
+            assertThat(second.get("topic").asText()).isEqualTo("续练任务");
+            assertThat(second.get("durationSeconds").asInt()).isEqualTo(60);
+            assertThat(second.get("retellStyle").asText()).isEqualTo("keywords");
+            assertThat(second.get("visibility").asText()).isEqualTo("private");
+            assertThat(second.get("members").size()).isEqualTo("solo".equals(mode) ? 1 : 2);
+            assertThat(body(get(room, host)).get("roundId")).isEqualTo(second.get("roundId"));
+            assertThat(body(get(room, guest)).get("roundId")).isEqualTo(second.get("roundId"));
+            assertThat(database.queryForObject("SELECT COUNT(*) FROM rounds WHERE room_id = ?", Integer.class, id)).isEqualTo(2);
+            assertThat(database.queryForObject("SELECT stage FROM rounds WHERE id = ?", String.class, firstId)).isEqualTo("ARCHIVED");
+            assertThat(post(room + "/replay", replay, guest).statusCode()).isEqualTo(200);
+            post(room + "/leave", Map.of(), host);
+        }
     }
 
     @Test void recordingMayBeRestartedAndTheSweeperRespectsTheUploadGracePeriod() throws Exception {

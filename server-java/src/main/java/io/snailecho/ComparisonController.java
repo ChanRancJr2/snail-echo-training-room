@@ -40,11 +40,11 @@ class ComparisonController {
     }
 
     record Version(@NotNull @Min(1) Long expectedVersion) {}
-    record WholeLabels(@NotNull @Min(1) Long expectedVersion, @NotNull @Size(max = 7) List<String> retellTags,
+    record WholeLabels(@NotNull @Min(1) Long expectedVersion, @NotNull @Size(max = 11) List<String> retellTags,
                        @Size(max = 5) List<String> expressionTags,
                        @Size(max = 12) List<@NotNull UUID> accuratePointIds) {}
     record WholeNote(@NotNull @Min(1) Long expectedVersion, @NotNull @Size(max = 500) String note,
-                     @Size(max = 4) List<String> listenerSelfTags) {}
+                     @Size(max = 8) List<String> listenerSelfTags) {}
     record Issue(@NotNull @Min(1) Long expectedVersion, @NotNull UUID issueId) {}
     record Note(@NotNull @Min(1) Long expectedVersion, @NotNull UUID issueId, @NotBlank @Size(max = 500) String note) {}
     record Observation(@NotNull @Min(1) Long expectedVersion, @NotNull UUID issueId,

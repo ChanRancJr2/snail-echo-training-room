@@ -60,7 +60,7 @@ export const recordDateLabel = (record: TrainingRecord) =>
   record.dateKind === 'activity' ? `活动于 ${dateLabel(record.date)}` : dateLabel(record.date);
 
 export const modeLabel = (mode: string) => ({
-  sync: '双人练习 · 同步', async: '双人练习 · 留言', solo: '双座位自练', teen: '双座位自练', practice: '机器练习',
+  sync: '双人练习 · 同步', async: '双人练习 · 留言', solo: '单人练习', teen: '单人练习', practice: '机器练习',
 })[mode] ?? '训练';
 
 export function recordTitle(record: TrainingRecord) {

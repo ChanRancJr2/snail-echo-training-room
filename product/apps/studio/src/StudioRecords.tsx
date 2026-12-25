@@ -40,7 +40,7 @@ export function StudioRecords({ records, onReport }: {
         <Icon name="eye" size={17} className="text-[#8a938f]" /><input type="search" aria-label="搜索训练记录" value={query}
           onChange={event => setQuery(event.target.value)} className="w-full bg-transparent text-sm placeholder:text-[#767f79]" placeholder="搜索主题、参与者或训练方式" />
       </label>
-      <div className="flex gap-1 overflow-x-auto rounded-xl bg-[#e9ede9] p-1">{['全部', '双人练习', '双座位自练', '机器练习'].map(item =>
+      <div className="flex gap-1 overflow-x-auto rounded-xl bg-[#e9ede9] p-1">{['全部', '双人练习', '单人练习', '机器练习'].map(item =>
         <button key={item} onClick={() => setFilter(item)} aria-pressed={filter === item} className={`whitespace-nowrap rounded-lg px-3 py-2 text-[10px] ${filter === item ? 'bg-white font-medium text-[#236455] shadow-sm' : 'text-[#59655e]'}`}>{item}</button>)}</div>
     </div>
     <div className="mt-5 card overflow-hidden">

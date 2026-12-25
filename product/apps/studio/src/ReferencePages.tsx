@@ -3,7 +3,7 @@ import { Icon, type IconName } from './Shell.tsx'
 export function TrainingMethods({ setPage }: { setPage: (p: Page) => void }) {
   const methods = [
     ['两个人一起练','异步留言','你先录下表达，对方稍后复述。公开留言发布后，每位复述者可独立练习并获得 AI 评级。','users','异步练习','bg-[#f6e2d4] text-[#a45d36]'],
-    ['一个人自己练','双座位自练','在座位 A 与 B 之间交棒，分别练习表达与倾听。','rotate','随时可练','bg-[#dfeee8] text-[#286657]'],
+    ['一个人自己练','单人练习','一人分饰两角，自己练。分别练习表达与倾听。','rotate','随时可练','bg-[#dfeee8] text-[#286657]'],
     ['青少年临时身份','监护人陪同','旧版亲子房间可以继续查看。','lock','家庭友好','bg-[#e5ebef] text-[#526d7b]'],
     ['和机器练习','素材复述','选择素材，录下自己的复述并提交分析。','spark','低门槛','bg-[#f2ebd9] text-[#88733f]'],
   ]

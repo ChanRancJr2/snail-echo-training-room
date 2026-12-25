@@ -3,6 +3,7 @@ import type { Role } from '../../../../../packages/core/src/round.ts';
 import type { PracticeAdvice } from '../../../../web/src/client.ts';
 import { correspondingRetell, summarizePointReview } from '../../../../web/src/round-report.ts';
 import { Icon } from '../../Shell.tsx';
+import { listenerSelfLabels, retellFeedbackLabels } from '../review/feedback-labels.ts';
 import RoomAudio from '../audio/RoomAudio.tsx';
 import { RoomError, roleNames, roomRequest, type Seat } from './room-api.ts';
 import './room.css';
@@ -29,9 +30,7 @@ type Result = {
 };
 type Props = { roundId: string; stage: string; version: number; role: Role; sameDevice: boolean; compact?: boolean; onChanged: () => Promise<void> };
 
-const retellTags = ['遗漏重要信息', '理解不到位', '理解偏了', '杜撰信息', '强加信息', '重点被误解', '语意被误解'];
-const listenerTags = ['我表达不清', '我言不达意', '我记不清', '我有点紧张'];
-const legacyTags = [...retellTags.slice(0, 5), '我表达不清', '我言不达意', '语气被误解', '重点被误解', 'AI 误判'];
+const legacyTags = ['遗漏重要信息', '理解不到位', '理解偏了', '杜撰信息', '强加信息', '我表达不清', '我言不达意', '语气被误解', '重点被误解', 'AI 误判'];
 const resolutions: [Resolution, string][] = [['misunderstanding', '真误解'], ['expression', '表达问题'], ['ai_error', 'AI 误判']];
 const providers = {
   mock: '演示对照使用预置转写和文字匹配。',
@@ -230,7 +229,7 @@ export default function RoomReview({ roundId, stage, version, role, sameDevice, 
             onChange={event => setAccurateDraft(event.target.checked ? [...accurate, point.id] : accurate.filter(id => id !== point.id))} />{point.original}
         </label>)}
       </fieldset>
-      <Tags legend="给复述者贴的标签（表达者评价复述方）" name="retellTags" options={retellTags} selected={retellSelection} disabled={busy} onChange={setSpeakerDraft} />
+      <Tags legend="给复述者贴的标签（表达者评价复述方）" name="retellTags" options={retellFeedbackLabels} selected={retellSelection} disabled={busy} onChange={setSpeakerDraft} />
       <button type="submit" className="primary-button" disabled={busy}>{sameDevice ? '提交标注，查看建议' : '提交标注'}</button>
     </form>}
     {clarifying && <form className="space-y-4" onSubmit={event => {
@@ -238,7 +237,7 @@ export default function RoomReview({ roundId, stage, version, role, sameDevice, 
       void send('round-clarification', { note: draftNote.trim(), listenerSelfTags: listenerSelection }, () => setSaved(true));
     }}>
       {sameDevice && <h2 className="font-semibold">座位 B · 复述者自评</h2>}
-      <Tags legend="复述者给自己贴标签" name="listenerSelfTags" options={listenerTags} selected={listenerSelection} disabled={busy}
+      <Tags legend="复述者给自己贴标签" name="listenerSelfTags" options={listenerSelfLabels} selected={listenerSelection} disabled={busy}
         onChange={values => { setListenerDraft(values); setSaved(false); }} />
       <label className="field-label">补充澄清（选填）<textarea name="clarification" rows={4} maxLength={500} className="room-input mt-2" value={draftNote}
         onChange={event => { setNote(event.target.value); setSaved(false); }} /></label>

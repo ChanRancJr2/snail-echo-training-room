@@ -10,7 +10,7 @@ import type { PracticeAnalysis, PracticeRoom } from './practice-api.ts';
 
 export { PracticeReportById } from './PracticeReport.tsx';
 
-type Props = { roomId: string | null; onExit: () => void; onArchived?: (analysisId: string) => void };
+type Props = { roomId: string | null; onExit: () => void; onReplay: (id: string) => void; onArchived?: (analysisId: string) => void };
 const steps = ['听素材', '复述', '反馈', '报告'];
 
 export default function MaterialPractice({ roomId, ...callbacks }: Props) {
@@ -22,7 +22,7 @@ export default function MaterialPractice({ roomId, ...callbacks }: Props) {
   return <PracticeSession key={roomId} roomId={roomId} {...callbacks} />;
 }
 
-function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> & { roomId: string }) {
+function PracticeSession({ roomId, onExit, onReplay, onArchived }: Omit<Props, 'roomId'> & { roomId: string }) {
   const [room, setRoom] = useState<PracticeRoom | null>(null);
   const [analysis, setAnalysis] = useState<PracticeAnalysis | null>(null);
   const [retelling, setRetelling] = useState(false);
@@ -104,6 +104,8 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
   }
 
   function restart() {
+    attemptKey.current = null;
+    currentAttempt.current = null;
     setAnalysis(null);
     setClip(null);
     setRetelling(true);
@@ -118,9 +120,9 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
   return <div className="training-bg min-h-[calc(100vh-64px)] px-4 py-7 sm:px-8">
     <div className="mx-auto max-w-6xl">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <button type="button" className="back-link min-h-8" onClick={onExit}>← 回广场</button>
         <h1 className="text-lg font-semibold">机器练习</h1>
         <span className="seat-badge mint"><Icon name="lock" size={13} /> 私人练习房</span>
+        <button type="button" className="text-button min-h-8" onClick={onExit}>离开训练室</button>
       </header>
       <ol aria-label="训练进度" className="mx-auto mt-7 grid max-w-3xl grid-cols-4">
         {steps.map((step, index) => <li key={step} aria-current={stage === index ? 'step' : undefined}
@@ -139,7 +141,7 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
       {!room && !error && <p role="status" className="mt-8 text-sm">正在读取你的练习房…</p>}
       {room && <div className="mt-8 grid gap-5 lg:grid-cols-[minmax(0,1fr)_280px]">
         <div className="min-w-0">
-          {room.status === 'archived' && room.report ? <PracticeReportView report={room.report} clip={clip} /> : null}
+          {room.status === 'archived' && room.report ? <PracticeReportView report={room.report} clip={clip} onReplay={onReplay} /> : null}
           {room.status === 'pending' && <section className="card p-6 sm:p-8">
             <h2 className="text-lg font-semibold">正在处理复述录音</h2>
             <p role="status" className="mt-3 text-sm leading-6 text-[#5d6963]">录音已提交，服务器正在转写和对照。可以退出训练，稍后从广场回来查看。</p>
@@ -157,6 +159,7 @@ function PracticeSession({ roomId, onExit, onArchived }: Omit<Props, 'roomId'> &
                 </h2>
               </header>
               <div className="px-6 pt-4">
+                {room.materialId === 'beginner' && !retelling && <p className="rounded-xl bg-[#eef4f0] p-4 text-sm leading-6 text-[#486158]">新手引导 · 只听一句话。记住大意就可以，不用逐字背诵。</p>}
                 {room.status === 'expired' && <p className="text-sm text-[#9a4c33]">本次分析已过期，重新录制。</p>}
                 {room.status === 'failed' && analysis?.failure && <p className="text-sm text-[#9a4c33]">{failed}</p>}
                 {room.status === 'recording' && !currentAttempt.current && <p className="text-sm text-[#5d6963]">上次录音未提交。请重新录制复述。</p>}

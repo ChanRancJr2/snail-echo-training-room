@@ -10,6 +10,8 @@ import { CreateTraining, type RecreateSettings } from './CreateTraining.tsx';
 import { LobbyPanel } from './features/lobby/LobbyPanel.tsx';
 import { readStudioRoute, type Page } from './contracts.ts';
 import { ApiError, restoreSession, signIn, signOut, type CreatedRoom, type Session } from './training-api.ts';
+import { createPracticeRoom } from './features/practice/practice-api.ts';
+import { newRequestId } from './training-api.ts';
 import './style.css';
 
 const RoomTraining = lazy(() => import('./features/room/RoomTraining.tsx'));
@@ -45,9 +47,21 @@ function Studio() {
   const [initialTopic, setInitialTopic] = useState('家庭日常');
   const [preset, setPreset] = useState<RecreateSettings | null>(null);
   const [created, setCreated] = useState<CreatedRoom | null>(null);
+  const [guideRequested, setGuideRequested] = useState(false);
+  const [guideBusy, setGuideBusy] = useState(false);
+  const [guideError, setGuideError] = useState('');
+  const guideKey = useRef<string | null>(null);
+  const guidePending = useRef(false);
   const workflowArea = useRef<HTMLDivElement>(null);
   const currentUrl = useRef(location.href);
   const pending = useRef(false);
+
+  useEffect(() => {
+    if (session && guideRequested) {
+      setGuideRequested(false);
+      void startGuide();
+    }
+  }, [session, guideRequested]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -136,6 +150,7 @@ function Studio() {
     setRoomNotice('');
     setCreated(null);
     setLoginRequested(false);
+    setGuideRequested(false);
     setRoute(readRoute());
     window.scrollTo(0, 0);
   }
@@ -144,6 +159,26 @@ function Studio() {
     setPreset(null);
     setInitialTopic(topic.trim().slice(0, 80) || '家庭日常');
     go('create');
+  }
+
+  async function startGuide() {
+    if (!session) { setGuideRequested(true); promptLogin(); return; }
+    if (guidePending.current) return;
+    guidePending.current = true;
+    guideKey.current ??= newRequestId();
+    setGuideBusy(true);
+    setGuideError('');
+    try {
+      const room = await createPracticeRoom('beginner', 30, guideKey.current);
+      guideKey.current = null;
+      go('training', room.id, true);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 401) {
+        setSession(null);
+        setGuideRequested(true);
+        promptLogin();
+      } else setGuideError(cause instanceof Error ? cause.message : '暂时无法开始训练，请重试。');
+    } finally { guidePending.current = false; setGuideBusy(false); }
   }
 
   function promptLogin() {
@@ -223,7 +258,7 @@ function Studio() {
       </form>
     </section>}
     {route.page === 'home' && <StudioHome nickname={session?.nickname} activity={session ? activity : null}
-      onCreate={() => createFrom('家庭日常')} onTraining={(id, mode) => go('training', id, mode === 'practice')}
+      onStartGuide={() => void startGuide()} guideBusy={guideBusy || restoring} guideError={guideError}
       onHistory={() => go('history')} onReport={openRecord}>{lobby}</StudioHome>}
     {authError && <p className="narrow-wrap text-sm text-red-800" role="alert">{authError}</p>}
     {session && activityError && <p className="narrow-wrap text-sm text-red-800" role="alert">{activityError} <button className="text-button" onClick={() => setActivityRefresh(value => value + 1)}>重试</button></p>}
@@ -234,9 +269,10 @@ function Studio() {
       {roomNotice && <p className="narrow-wrap text-red-800" role="alert">{roomNotice}</p>}
       <Suspense fallback={<p role="status">正在打开训练…</p>}>
         {route.broadcastAttemptId
-          ? <BroadcastPractice key={route.broadcastAttemptId} id={route.broadcastAttemptId} onExit={returnToLobby} />
+          ? <BroadcastPractice key={route.broadcastAttemptId} id={route.broadcastAttemptId} onExit={returnToLobby} onReplay={id => go('training', undefined, false, undefined, false, id)} />
           : route.practice
           ? <MaterialPractice key={route.practiceRoomId ?? 'practice'} roomId={route.practiceRoomId} onExit={returnToLobby}
+              onReplay={id => go('training', id, true)}
               onArchived={() => setActivityRefresh(value => value + 1)} />
           : <RoomTraining key={route.roomId ?? invitation ?? 'room'} roomId={route.roomId}
             {...(invitation ? { inviteToken: invitation } : {})}
@@ -256,7 +292,7 @@ function Studio() {
     {session && route.page === 'report' && <section className="narrow-wrap space-y-5 pb-28">
       <div className="flex items-center justify-between gap-3"><h1 className="page-title">复盘报告</h1><button className="secondary-button" onClick={() => go('history')}>返回历史记录</button></div>
       {(requestedRecord && machineRecord || selectedRecord?.mode === 'practice') ? <Suspense fallback={<p role="status">正在读取本轮报告…</p>}>
-        <PracticeReportById key={requestedRecord ?? selectedRecord!.id} analysisId={requestedRecord ?? selectedRecord!.id} onExit={returnToLobby} />
+        <PracticeReportById key={requestedRecord ?? selectedRecord!.id} analysisId={requestedRecord ?? selectedRecord!.id} onExit={returnToLobby} onReplay={id => go('training', id, true)} />
       </Suspense> : requestedRecord || selectedRecord ? <Suspense fallback={<p role="status">正在读取本轮报告…</p>}>
           <RoomReport key={requestedRecord ?? selectedRecord!.id} id={requestedRecord ?? selectedRecord!.id}
             records={records} onHome={returnToLobby} onCreate={() => createFrom('家庭日常')} onTraining={id => go('training', id)}

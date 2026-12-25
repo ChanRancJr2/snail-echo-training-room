@@ -54,6 +54,9 @@ export interface PracticeAnalysis {
 const practiceRooms = '/api/studio/practice-rooms';
 const analysis = '/api/practice/analysis';
 
+export const createPracticeRoom = (materialId: string, durationSeconds: number, createKey: string) =>
+  request<PracticeRoom>(practiceRooms, undefined, { materialId, durationSeconds, createKey });
+
 export const readPracticeRoom = (id: string, signal?: AbortSignal) => request<PracticeRoom>(`${practiceRooms}/${encodeURIComponent(id)}`, signal);
 export const startPracticeAttempt = (id: string, attemptKey: string) =>
   request<{ analysisId: string }>(`${practiceRooms}/${id}/attempts`, undefined, { attemptKey });

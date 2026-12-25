@@ -100,8 +100,22 @@ class StudioBroadcastService {
         ensureEnabled();
         String owner = db.publicationOwner(id);
         if (owner == null || actor.equals(owner)) throw new ApiFailure(404, "BROADCAST_NOT_FOUND");
+        String existing = db.attemptForListener(id, actor);
+        if (existing != null) return new Reference(existing);
         db.createAttempt(uuid(), id, actor);
         return new Reference(db.attemptForListener(id, actor));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Reference replay(String id, String actor) {
+        ensureEnabled();
+        if (db.lockAttempt(id, actor) == null) throw notFound();
+        String existing = db.successor(id, actor);
+        if (existing != null) return new Reference(existing);
+        if (!"ready".equals(requireAttempt(id, actor).status())) throw new ApiFailure(409, "BROADCAST_NOT_FINISHED");
+        String next = uuid();
+        db.replay(id, next);
+        return new Reference(next);
     }
 
     AttemptView get(String id, String actor) {

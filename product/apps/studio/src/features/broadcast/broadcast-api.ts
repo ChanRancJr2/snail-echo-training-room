@@ -33,6 +33,7 @@ export const joinBroadcast = (id: string, signal: AbortSignal) =>
   request<{ id: string }>(`${broadcasts}/${encodeURIComponent(id)}/attempts`, signal, {});
 
 export const readBroadcastAttempt = (id: string, signal: AbortSignal) => request<BroadcastAttempt>(attemptPath(id), signal);
+export const replayBroadcast = (id: string) => request<{ id: string }>(`${attemptPath(id)}/replay`, undefined, {});
 
 export async function uploadBroadcastRetell(id: string, recording: Blob, signal: AbortSignal) {
   const body = new FormData();

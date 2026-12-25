@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { isSameDevice, type Role, type Stage } from '../../../../../packages/core/src/round.ts';
 import { trackListenerEngagement } from '../../../../web/src/listener-engagement.ts';
 import { Icon } from '../../Shell.tsx';
+import type { CreatedRoom } from '../../training-api.ts';
 import Recorder from '../audio/Recorder.tsx';
 import RoomAudio from '../audio/RoomAudio.tsx';
 import { ListenBeforeRetellPanel } from '../audio/ListenBeforeRetell.tsx';
@@ -23,7 +24,7 @@ interface Props {
 
 const waitingForExpression = '正在等待表达者录音并确认重点。';
 const reportStages: Stage[] = ['SPEAKER_LABELING', 'MUTUAL_CONFIRM', 'LISTENER_CLARIFICATION', 'ADVICE', 'ARCHIVED'];
-const modeNames = { sync: '双人同步', async: '留言练习', solo: '双座位自练', teen: '亲子训练' };
+const modeNames = { sync: '双人同步', async: '留言练习', solo: '单人练习', teen: '亲子训练' };
 const missingRoom = (cause: unknown) => cause instanceof RoomError && [401, 403, 404, 410].includes(cause.status);
 
 export default function RoomTraining(props: Props) {
@@ -52,7 +53,6 @@ export default function RoomTraining(props: Props) {
   const [taskRound, setTaskRound] = useState<string | null>(null);
   const [handedOff, setHandedOff] = useState<string | null>(null);
   const [retellRound, setRetellRound] = useState<string | null>(null);
-  const [dismissedReport, setDismissedReport] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const player = useRef<HTMLAudioElement>(null);
   const stopOriginal = useRef<(() => void) | null>(null);
@@ -200,7 +200,7 @@ export default function RoomTraining(props: Props) {
   const exitToLobby = () => callbacks.current.onExit();
 
   if (!room) return <div className="training-bg min-h-[calc(100vh-64px)] p-6 sm:p-8">
-    <div className="mx-auto max-w-6xl"><button className="back-link mb-6" onClick={exitToLobby}>← 回广场</button>
+    <div className="mx-auto max-w-6xl"><button className="text-button mb-6" onClick={exitToLobby}>离开训练室</button>
       <section className="card p-6">
         {error ? <><p role="alert" className="mb-3 text-[#a3452a]">{error}</p>
           {requiresPassword && inviteToken ? <form className="space-y-3" onSubmit={event => {
@@ -222,7 +222,7 @@ export default function RoomTraining(props: Props) {
   const asyncMode = room.mode === 'async';
   const broadcasting = room.broadcast === true;
   const role = room.reportRole ?? (sameDevice ? room.activeSeat : null) ?? room.you.role;
-  const waiting = room.status === 'WAITING' && (room.stage !== 'ARCHIVED' || dismissedReport === room.roundId);
+  const waiting = room.status === 'WAITING' && room.stage !== 'ARCHIVED';
   const orphaned = waiting && room.mode === 'sync' && room.you.owner && room.you.role === 'listener' && !room.members.some(member => member.role === 'speaker');
   const canInvite = !sameDevice && !broadcasting && room.you.owner && !orphaned && (waiting ||
     (asyncMode && ['TASK', 'SPEAKER_RECORDING', 'KEYPOINT_CONFIRM', 'ASYNC_PENDING'].includes(room.stage ?? '') && !room.members.some(member => member.role === 'listener')));
@@ -272,6 +272,14 @@ export default function RoomTraining(props: Props) {
     await refresh(room.id);
   }
 
+  function replayBroadcast() {
+    if (!room?.broadcastPublished || !room.you.owner) return;
+    void run(async () => {
+      const created = await roomRequest<CreatedRoom>(`/api/rooms/${room.id}/replay-publication`, {});
+      callbacks.current.onJoined(created.state.id);
+    });
+  }
+
   let title: string = roomSteps[step] ?? '本轮训练';
   let content: ReactNode;
   if (waiting && asyncMode && room.you.role === 'speaker') {
@@ -317,7 +325,10 @@ export default function RoomTraining(props: Props) {
       if (broadcasting) {
         content = <div className="space-y-4 p-6">
           {room.broadcastPublished ? <><p>这条留言已在广场开放练习。</p>
-            <button className="primary-button" onClick={exitToLobby}>返回广场</button></>
+            <div className="flex flex-wrap gap-3">
+              {room.you.owner && <button className="primary-button" disabled={busy} onClick={replayBroadcast}>再来一轮 <Icon name="rotate" size={15} /></button>}
+              <button className="secondary-button" onClick={exitToLobby}>返回广场</button>
+            </div></>
             : <button className="primary-button" disabled={busy} onClick={() => void run(publish)}>发布到广场</button>}
         </div>;
       } else {
@@ -345,11 +356,12 @@ export default function RoomTraining(props: Props) {
             stopOriginal.current?.();
             setRetellRound(currentRound);
           } : undefined}>
+            {room.retellStyle === 'keywords' && <KeywordHints key={currentRound} roundId={currentRound} observer={role === 'observer'} />}
             {room.speakerAudioId ? <RoomAudio key={room.speakerAudioId} roundId={currentRound} audioId={room.speakerAudioId}
               audioRef={node => { player.current = node; tracker.current?.attach(node); }} stopRef={stopOriginal}
               tracked={role === 'listener'} buttonOnly={role === 'observer'} /> : <p role="status">暂时无法取得表达录音。</p>}
           </ListenBeforeRetellPanel>}
-          {room.retellStyle === 'keywords' && <div className="flex flex-wrap justify-center gap-3 px-5 pb-5">
+          {retellRound === currentRound && room.retellStyle === 'keywords' && <div className="flex flex-wrap justify-center gap-3 px-5 pb-5">
             <KeywordHints key={currentRound} roundId={currentRound} observer={role === 'observer'} />
           </div>}
         </>;
@@ -365,12 +377,17 @@ export default function RoomTraining(props: Props) {
           : <RoomReview key={currentRound} roundId={currentRound} stage={room.stage} version={currentVersion} role={role} sameDevice={sameDevice} onChanged={() => refresh(room.id)} />}
         {room.stage === 'ADVICE' && room.you.role === 'speaker' && <div className="px-6 pb-6"><button className="primary-button" disabled={busy} onClick={() => action('next-round', { roundId: currentRound, expectedVersion: currentVersion })}>归档本轮并查看报告 <Icon name="arrow" size={15} /></button></div>}
         {room.stage === 'ARCHIVED' && <div className="flex flex-wrap gap-3 px-6 pb-6">
-          <button className="primary-button" onClick={exitToLobby}>返回广场</button>
-          {room.you.owner && <button className="secondary-button" onClick={() => {
-          setDismissedReport(currentRound);
-          setInvite('');
-          setSharing(false);
-          }}>再练一轮 <Icon name="arrow" size={15} /></button>}</div>}
+          {role !== 'observer' && <button className="primary-button" disabled={busy} onClick={() => action('replay', {
+            roundId: currentRound, expectedVersion: currentVersion,
+          }, () => {
+            setFocus('');
+            setTaskRound(null);
+            setHandedOff(null);
+            setRetellRound(null);
+            setInvite('');
+            setSharing(false);
+          })}>再来一轮 <Icon name="rotate" size={15} /></button>}
+          <button className="secondary-button" onClick={exitToLobby}>返回广场</button></div>}
       </>;
     }
   }
@@ -378,7 +395,6 @@ export default function RoomTraining(props: Props) {
   return <div className="training-bg min-h-[calc(100vh-64px)] px-4 py-7 sm:px-8">
     <div className="mx-auto max-w-6xl">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button className="back-link" onClick={exitToLobby}>← 回广场</button>
         <p className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs shadow-sm"><i className="h-2 w-2 rounded-full bg-[#4d9b83]" />{modeNames[room.mode]} · {room.visibility === 'public' ? '公开房间' : '私密房间'}</p>
         {!orphaned && !room.broadcastPublished && <button className="text-button" onClick={() => leaveDialog.current?.showModal()}>{room.you.owner ? '关闭训练室' : '离开训练室'}</button>}
       </div>
