@@ -61,6 +61,13 @@ class StudioBroadcastController {
         return noStore(broadcasts.get(id.toString(), sessions.require(token).id()));
     }
 
+    @PostMapping("/broadcast-attempts/{id}/replay")
+    ResponseEntity<StudioBroadcastService.Reference> replay(@PathVariable UUID id,
+            @RequestHeader(value = "Origin", required = false) String from,
+            @CookieValue(value = SESSION, required = false) String token) {
+        return noStore(broadcasts.replay(id.toString(), actor(from, token)));
+    }
+
     @PostMapping(value = "/broadcast-attempts/{id}/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     ResponseEntity<Void> audio(@PathVariable UUID id, @RequestParam("recording") MultipartFile recording,
             @RequestHeader(value = "Origin", required = false) String from,

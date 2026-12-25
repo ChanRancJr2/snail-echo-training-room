@@ -5,8 +5,8 @@ import { ApiError, createRoom, newRequestId, request, type CreatedRoom, type Vis
 import { Icon, type IconName } from './Shell.tsx';
 
 const modes: readonly [RoomChoice, string, IconName, string][] = [
-  ['pair', '双人练习', 'users', '你先录下表达，对方稍后复述'],
-  ['sameDevice', '双座位自练', 'rotate', '一个人切换两个座位完成练习'],
+  ['pair', '双人练习', 'users', '和家人朋友，两人一起练。'],
+  ['sameDevice', '单人练习', 'rotate', '一人分饰两角，自己练。'],
   ['material', '机器练习', 'spark', '听素材，录下自己的复述'],
 ];
 const durations = [[30, '30 秒'], [60, '1 分钟'], [120, '2 分钟'], [300, '5 分钟']] as const;
@@ -30,7 +30,7 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
   const [topic, setTopic] = useState(preset?.topic ?? initialTopic);
   const [durationSeconds, setDuration] = useState(preset?.durationSeconds ?? 120);
   const [retellStyle, setStyle] = useState<'auditory' | 'keywords'>(preset?.retellStyle ?? 'auditory');
-  const [privacy, setPrivacy] = useState<Visibility>(preset?.visibility ?? 'public');
+  const [privacy, setPrivacy] = useState<Visibility>(preset?.visibility ?? 'private');
   const [materialId, setMaterial] = useState(materials[0]!.id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -155,7 +155,7 @@ export function CreateTraining({ initialTopic, preset, onCreated, onPractice, on
         {selectedMode[1]} · {durations.find(([seconds]) => seconds === durationSeconds)?.[1]} · {visibility === 'private' ? '私密房间' : '公开房间'}
       </p>
       <button type="submit" className="primary-button w-full justify-center sm:w-auto" disabled={busy}>
-        {busy ? '正在创建…' : mode === 'practice' ? '创建机器练习' : mode === 'async' ? '创建并录制留言' : '创建双座位训练'}
+        {busy ? '正在创建…' : mode === 'practice' ? '创建机器练习' : mode === 'async' ? '创建并录制留言' : '创建单人练习'}
         <Icon name="arrow" size={17} />
       </button>
     </div>

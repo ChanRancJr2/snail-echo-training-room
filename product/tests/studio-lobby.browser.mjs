@@ -31,7 +31,9 @@ try {
   }
 
   await owner.getByRole('heading', { name: '广场', exact: true }).waitFor();
-  await button(owner, '创建训练室').click();
+  await button(owner, '创建').click();
+  assert.equal(await owner.getByRole('radio', { name: /私密房间/ }).isChecked(), true);
+  await owner.getByText('公开房间', { exact: true }).click();
   await owner.getByLabel('场景主题').fill(topic);
   const response = owner.waitForResponse(res => new URL(res.url()).pathname === '/api/rooms' && res.request().method() === 'POST');
   assert.equal(await button(owner, '立即开始').count(), 0);
@@ -42,7 +44,7 @@ try {
   const { state: draft } = await created.json();
   assert.equal(draft.visibility, 'public');
   assert.equal(draft.broadcast, true);
-  await owner.getByRole('button', { name: /回广场/ }).click();
+  await button(owner, '主页').click();
   const mine = owner.getByRole('region', { name: '广场' });
   await owner.reload({ waitUntil: 'domcontentloaded' });
   await button(owner, '我的房间').click();

@@ -7,6 +7,8 @@ const origin = process.env.ECHO_PRODUCT_ORIGIN ?? 'http://127.0.0.1:3188';
 const entry = origin + '/studio/';
 const liveFixture = process.env.ECHO_STUDIO_LIVE_WAV;
 const liveMode = process.env.ECHO_STUDIO_LIVE_MODE;
+const selectedModes = (process.env.ECHO_STUDIO_TEST_MODES ?? 'sync,async,solo').split(',');
+assert.ok(selectedModes.length && selectedModes.every(mode => ['sync', 'async', 'solo'].includes(mode)));
 if (liveFixture) {
   assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname), 'Use the local AI candidate');
   assert.match(liveFixture, /\.wav$/i);
@@ -25,12 +27,49 @@ const cleanup = [];
 const sessions = [];
 async function open(name) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, permissions: ['microphone'] });
+  if (process.env.ECHO_TEST_STORAGE_BRIDGE === '1') {
+    assert.ok(['localhost', '127.0.0.1', '[::1]'].includes(new URL(origin).hostname), 'The storage test bridge is local only');
+    const approvedUploads = new Set();
+    await context.route('**/*', async route => {
+      const request = route.request();
+      if (!approvedUploads.has(request.url()) || !['PUT', 'OPTIONS'].includes(request.method())) return route.continue();
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: {
+        'access-control-allow-origin': origin, 'access-control-allow-methods': 'PUT', 'access-control-allow-headers': 'content-type',
+      } });
+      const response = await context.request.fetch(request.url(), {
+        method: 'PUT', headers: request.headers(), data: request.postDataBuffer(), timeout: 60000,
+      });
+      await route.fulfill({ response, headers: { ...response.headers(), 'access-control-allow-origin': origin } });
+    });
+    await context.route('**/api/rounds/*/uploads', async route => {
+      const response = await route.fetch();
+      if (response.ok()) {
+        const payload = await response.json();
+        if (typeof payload.uploadUrl === 'string') approvedUploads.add(payload.uploadUrl);
+      }
+      await route.fulfill({ response });
+    });
+  }
   assert.equal((await context.request.post(origin + '/api/sessions/anonymous', {
     headers: { Origin: origin }, data: { nickname: name },
   })).status(), 200);
   sessions.push(context);
   const page = await context.newPage();
   page.setDefaultTimeout(20000);
+  if (process.env.ECHO_BROWSER_DIAGNOSTICS === '1') {
+    page.on('requestfailed', request => {
+      const scope = new URL(request.url()).origin === origin ? 'application' : 'external-storage-or-asset';
+      console.error('Request failed:', scope, request.method(), request.resourceType(), request.failure()?.errorText);
+    });
+    page.on('console', message => {
+      if (/CORS|Access-Control-Allow-Origin/i.test(message.text())) console.error('Browser blocked a request due to CORS.');
+    });
+    page.on('response', response => {
+      if (response.status() < 400 || !['fetch', 'xhr'].includes(response.request().resourceType())) return;
+      const scope = new URL(response.url()).origin === origin ? 'application' : 'external-storage-or-asset';
+      console.error('HTTP error:', scope, response.request().method(), response.status());
+    });
+  }
   return page;
 }
 async function snapshot(page, id) {
@@ -40,7 +79,7 @@ async function snapshot(page, id) {
 }
 async function create(page, mode) {
   if (mode === 'sync') {
-    const result = await post(page, '/api/rooms', { mode, createKey: randomUUID(), durationSeconds: 30, visibility: 'private' });
+    const result = await post(page, '/api/rooms', { mode, createKey: randomUUID(), durationSeconds: 30, visibility: 'private', retellStyle: 'keywords' });
     assert.equal(result.status(), 201);
     const created = await result.json();
     cleanup.push([page, created.state.id]);
@@ -52,10 +91,11 @@ async function create(page, mode) {
     await page.getByText('私密房间', { exact: true }).click();
     assert.equal(await page.getByRole('radio', { name: /私密房间/ }).isChecked(), true);
   }
-  if (mode === 'solo') await page.getByText('双座位自练', { exact: true }).click();
+  if (mode === 'solo') await page.getByText('单人练习', { exact: true }).click();
   await button(page, '30 秒').click();
+  await page.getByRole('combobox', { name: /复述方式/ }).selectOption('keywords');
   const response = page.waitForResponse(res => new URL(res.url()).pathname === '/api/rooms' && res.request().method() === 'POST');
-  await button(page, mode === 'async' ? '创建并录制留言' : '创建双座位训练').click();
+  await button(page, mode === 'async' ? '创建并录制留言' : '创建单人练习').click();
   const result = await response;
   assert.equal(result.status(), 201);
   const created = await result.json();
@@ -70,7 +110,11 @@ async function record(page, listener = false) {
   await button(page, '结束录音').click();
   const uploaded = page.waitForResponse(res => res.url().endsWith('/commit'));
   await button(page, '确认上传并转写').click();
-  assert.equal((await uploaded).status(), 200);
+  try { assert.equal((await uploaded).status(), 200); }
+  catch (error) {
+    if (process.env.ECHO_BROWSER_DIAGNOSTICS === '1') console.error('Recording alerts:', await page.getByRole('alert').allTextContents());
+    throw error;
+  }
 }
 const testPoint = '周六上午见面';
 async function express(page, mode) {
@@ -86,6 +130,12 @@ async function express(page, mode) {
   await button(page, /^确认(重点|并)/).click();
 }
 async function listen(page) {
+  const hints = button(page, '查看关键词提示');
+  const playback = button(page, '播放表达者录音');
+  await hints.waitFor();
+  assert.ok((await hints.boundingBox()).y < (await playback.boundingBox()).y, 'Keyword hints precede playback');
+  assert.equal(await page.locator('audio[controls]').count(), 0, 'Playback has one visible control');
+  assert.equal(await button(page, '← 回广场').count(), 0);
   await button(page, '开始复述').click();
   await record(page, true);
 }
@@ -94,9 +144,11 @@ async function archive(host, guest, id) {
     await host.getByText('语义对照由方舟生成，请核对实际表达和复述。', { exact: true }).waitFor({ timeout: 155000 });
   }
   await button(host, '开始整轮标注').click();
+  await guest.getByLabel('我表达清晰', { exact: true }).check();
   await guest.getByLabel('我有点紧张', { exact: true }).check();
   await button(guest, /保存(澄清|并交棒)/).click();
   await host.getByLabel(testPoint, { exact: true }).check();
+  await host.getByLabel('表达完整', { exact: true }).check();
   await button(host, /提交标注/).click();
   if (liveFixture) {
     async function requireArk(page) {
@@ -108,12 +160,15 @@ async function archive(host, guest, id) {
     if (guest !== host) await requireArk(guest);
   }
   await button(host, '归档本轮并查看报告').click();
-  await host.getByText('复述者给自己贴标签：我有点紧张', { exact: false }).waitFor();
+  await host.getByText('复述者给自己贴标签：我表达清晰、我有点紧张', { exact: false }).waitFor();
+  await host.getByText('给复述者贴的标签：表达完整', { exact: false }).waitFor();
   const archived = await snapshot(host, id);
   assert.equal(archived.stage, 'ARCHIVED');
   await host.goto(entry + '?page=report&record=' + archived.roundId, { waitUntil: 'domcontentloaded' });
   await host.getByRole('heading', { name: '人工准确度' }).waitFor();
-  await host.getByText('复述者自评 · 我有点紧张', { exact: true }).waitFor();
+  await host.getByText('复述者自评 · 我表达清晰、我有点紧张', { exact: true }).waitFor();
+  await host.getByText('表达完整', { exact: true }).waitFor();
+  return archived;
 }
 
 try {
@@ -122,7 +177,8 @@ try {
   const observer = await open('训练验收观察者');
   const modes = liveFixture ? [['sync', false], ['async', false], ['solo', false]]
     : [['sync', false], ['async', true], ['async', false], ['solo', false]];
-  for (const [mode, early] of modes.filter(([mode]) => !liveMode || liveMode === mode)) {
+  for (const [mode, early] of modes.filter(([mode]) => selectedModes.includes(mode) && (!liveMode || liveMode === mode))) {
+    console.log(`Starting Studio flow: ${mode}${early ? ' (early join)' : ''}.`);
     const { state, inviteToken } = await create(host, mode);
     const roomPath = '/api/rooms/' + state.id;
     if (mode === 'sync') {
@@ -161,15 +217,31 @@ try {
     if (mode === 'solo') await button(host, /^确认交棒/).click();
     const listener = mode === 'solo' ? host : guest;
     await listen(listener);
-    await archive(host, listener, state.id);
+    const archived = await archive(host, listener, state.id);
     if (mode === 'sync') {
-      const archived = await snapshot(host, state.id);
       assert.equal((await observer.request.get(origin + '/api/rounds/' + archived.roundId + '/comparison')).status(), 403);
     }
+    const replaying = mode === 'solo' || early ? host : guest;
+    const replayResponse = replaying.waitForResponse(res => res.url().endsWith(roomPath + '/replay'));
+    await button(replaying, '再来一轮').click();
+    assert.equal((await replayResponse).status(), 200);
+    const next = await snapshot(host, state.id);
+    assert.equal(next.stage, 'TASK');
+    assert.equal(next.status, 'ACTIVE');
+    assert.notEqual(next.roundId, archived.roundId);
+    assert.equal(next.members.length, mode === 'solo' ? 1 : mode === 'sync' ? 3 : 2);
+    if (replaying !== host) await button(host, '再来一轮').click();
+    await host.waitForURL(url => url.searchParams.get('room') === state.id);
+    assert.equal((await snapshot(host, state.id)).roundId, next.roundId, 'An old report resumes the active next round');
+    await listener.reload();
+    await listener.getByRole('heading', { name: mode === 'sync' || mode === 'solo' ? '定一个小任务' : '请说出你想表达的', exact: true }).waitFor();
+    assert.equal((await snapshot(listener, state.id)).roundId, next.roundId);
+    assert.equal((await host.request.get(origin + '/api/rounds/' + archived.roundId + '/comparison')).status(), 200);
     assert.equal((await post(host, roomPath + '/leave', {})).status(), 200);
-    if (liveFixture) console.log(`Studio browser real AI passed: ${mode}.`);
+    console.log(`Studio browser ${liveFixture ? 'real AI' : 'mock AI'} passed: ${mode}${early ? ' (early join)' : ''}.`);
   }
-  if (!liveFixture) console.log('Studio React rounds passed: password invite, observer privacy, early and late async joins, same device, and archives.');
+  if (!liveFixture) console.log('Studio React rounds passed: invitations, keywords before playback, privacy, archives, and direct replay with preserved participants.');
+  if (process.env.ECHO_TEST_STORAGE_BRIDGE === '1') console.log('Storage boundary: real signed PUT and server commit validated through a local test bridge; browser-to-storage CORS was not validated.');
 } finally {
   await Promise.allSettled(cleanup.map(([owner, id]) => post(owner, '/api/rooms/' + id + '/leave', {})));
   await Promise.allSettled(sessions.map(context => context.request.post(origin + '/api/sessions/logout', { headers: { Origin: origin }, data: {} })));

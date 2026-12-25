@@ -4,7 +4,7 @@
 
 [V2.1.1 发布记录](V2.1.1-RELEASE.md)记录了现有 VPS 入口与此前的恢复流程。
 
-正式地址为 [蜗牛回声训练室](https://47.239.63.61.sslip.io/)，发布沿用 `Caddyfile.v1.2.1` 中的 HTTPS 入口。首次 VPS 切换、恢复及清理见 [V1.2.1 执行记录](V1.2.1-CUTOVER-REVIEW.md)。
+正式地址为 [回声训练室](https://echo.ai-wn.cn/)，发布沿用 `Caddyfile.v1.2.1` 中的 HTTPS 入口。首次 VPS 切换、恢复及清理见 [V1.2.1 执行记录](V1.2.1-CUTOVER-REVIEW.md)。
 
 V1.2.3 提供四种练法。报告和 TXT 导出采用人工审核的准确度，只列出未勾选要点及对应的复述原句。Flyway V19 为单人练习增加加密的整轮标注字段。已有报告和录音保留。
 
@@ -22,7 +22,7 @@ CI 的 Maven 从与构建器相同的官方 `maven:3.9.16-eclipse-temurin-21` �
 
 同源镜像在 `/studio/` 提供「创建」和「训练」入口。新建双人练习采用异步留言。公开留言发布后可在广场参与，私密留言通过邀请加入。双座位自练与机器练习各使用自己的入口。两个前端共用 Java 会话、录音、分析与报告 API。
 
-新建双人房默认公开，可在创建页选私密。要演练切换根入口，在候选实例设置 `STUDIO_ROOT_ENABLED=true` 并重启，再验证旧邀请和房间链接。恢复旧首页时将该变量设为 `false` 并重启。`STUDIO_PUBLIC_LOBBY_ENABLED=false` 同时关闭公开列表和公开加入，已加入的成员和私密邀请仍可继续训练。`/studio/` 可继续打开个人练习房和报告。
+新建双人房默认私密，可在创建页主动选公开。要演练切换根入口，在候选实例设置 `STUDIO_ROOT_ENABLED=true` 并重启，再验证旧邀请和房间链接。恢复旧首页时将该变量设为 `false` 并重启。`STUDIO_PUBLIC_LOBBY_ENABLED=false` 同时关闭公开列表和公开加入，已加入的成员和私密邀请仍可继续训练。`/studio/` 可继续打开个人练习房和报告。
 
 开发时以 `npm run dev:studio` 启动外壳。在 `product/` 设置 `ECHO_DEV_API_TARGET` 指向 Java 实例，并把该实例的 `JAVA_PUBLIC_ORIGIN` 设为 `http://127.0.0.1:3184`。素材 URL 也由开发代理转给 Java。建议从发布镜像或同源静态构建验证麦克风、签名上传和旧邀请。
 

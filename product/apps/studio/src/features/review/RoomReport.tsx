@@ -1,8 +1,9 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { correspondingRetell, summarizePointReview } from '../../../../web/src/round-report.ts';
 import { Icon, type IconName } from '../../Shell.tsx';
 import { accuracy, dateLabel, manualAccuracy, modeLabel, type TrainingRecord } from '../../studio-data.ts';
 import { ApiError, request } from '../../training-api.ts';
+import { roomRequest, type Room } from '../room/room-api.ts';
 
 type Role = 'speaker' | 'listener';
 type Issue = {
@@ -127,6 +128,9 @@ function ReportTrend({ id, records, mode, role, date }: {
 export default function RoomReport({ id, role = 'speaker', version = 0, sameDevice = false, records = [], onHome, onCreate, onTraining }: ReportProps) {
   const [attempt, setAttempt] = useState(0);
   const [anonymous, setAnonymous] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  const [replayError, setReplayError] = useState('');
+  const replayPending = useRef(false);
   const [loaded, setLoaded] = useState<{ id: string; version: number; attempt: number; data?: ReportData; error?: string } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -175,7 +179,7 @@ export default function RoomReport({ id, role = 'speaker', version = 0, sameDevi
   const paired = !anonymous && missedPoints.length > 0;
   const confirmedLegacy = result.issues.filter(issue => issue.tag && issue.speakerConfirmed && issue.listenerConfirmed);
   const tags = feedback?.retellTags ?? [...new Set(confirmedLegacy.flatMap(issue => issue.tag ?? []))];
-  const mode = report.mode ? modeLabel(report.mode) : localSeats ? '双座位自练' : '双人练习';
+  const mode = report.mode ? modeLabel(report.mode) : localSeats ? '单人练习' : '双人练习';
   const date = report.archivedAt ? dateLabel(report.archivedAt)
     : report.lastActivityAt ? `活动于 ${dateLabel(report.lastActivityAt)}` : '日期暂无';
   const hints = report.replayUsed || report.keywordsUsed
@@ -202,6 +206,26 @@ export default function RoomReport({ id, role = 'speaker', version = 0, sameDevi
     { label: '对照来源', value: source, note: '机器生成的对照结果', icon: 'spark', color: 'bg-[#f6e5d9] text-[#a65e36]' },
     { label: '使用辅助', value: hints, note: '本轮聆听记录', icon: 'headphones', color: 'bg-[#ece7ef] text-[#725b79]' },
   ];
+  async function replay() {
+    if (!report?.roomId || !onTraining || replayPending.current) return;
+    replayPending.current = true;
+    setReplaying(true);
+    setReplayError('');
+    try {
+      const room = await roomRequest<Room>(`/api/rooms/${encodeURIComponent(report.roomId)}`);
+      if (room.stage === 'ARCHIVED' && room.roundId && room.roundVersion !== null) {
+        await roomRequest(`/api/rooms/${encodeURIComponent(room.id)}/replay`, {
+          roundId: room.roundId, expectedVersion: room.roundVersion,
+        });
+      }
+      onTraining(room.id);
+    } catch (cause) {
+      setReplayError(cause instanceof Error ? cause.message : '暂时无法开始下一轮，请重试。');
+    } finally {
+      replayPending.current = false;
+      setReplaying(false);
+    }
+  }
   return <div className="page-wrap max-w-[1180px] pb-24">
     <header className="flex flex-wrap items-end justify-between gap-5">
       <div className="min-w-0"><p className="eyebrow">训练复盘 · 已归档</p><h1 className="page-title mt-2 text-balance">你们又向理解靠近了一点</h1>
@@ -264,12 +288,14 @@ export default function RoomReport({ id, role = 'speaker', version = 0, sameDevi
             {(accepted || adviceSource && !anonymous) && <p className="text-xs text-[#64706a]">{[!anonymous && adviceSource, accepted && '已采纳'].filter(Boolean).join(' · ')}</p>}</div></div>
         <p className="mt-5 break-words text-sm leading-6 text-[#5f6b65]">{anonymous ? '匿名显示已隐藏建议正文。'
           : advice?.text ?? (result.advice?.status === 'pending' ? '训练建议正在生成，稍后可重试查看。' : '本轮建议暂不可读。')}</p>
-        {onTraining && report.roomId && <button className="text-button mt-5 min-h-11" onClick={() => onTraining(report.roomId)}>回到训练室 <Icon name="arrow" size={15} /></button>}
       </div>
     </section>
-    {(onHome || onCreate) && <footer className="mt-8 flex flex-wrap items-center justify-center gap-3">
+    {(onHome || onCreate || onTraining) && <footer className="mt-8 flex flex-wrap items-center justify-center gap-3">
+      {onTraining && report.roomId ? <button className="primary-button min-h-11" disabled={replaying} onClick={() => void replay()}>
+        <Icon name="rotate" size={16} />{replaying ? '正在开始…' : '再来一轮'}</button>
+        : onCreate && <button className="primary-button min-h-11" onClick={onCreate}><Icon name="plus" size={16} />开始新训练</button>}
       {onHome && <button className="secondary-button min-h-11" onClick={onHome}>返回广场</button>}
-      {onCreate && <button className="primary-button min-h-11" onClick={onCreate}><Icon name="plus" size={16} />开始新训练</button>}
+      {replayError && <p role="alert" className="w-full text-center text-sm text-[#a3452a]">{replayError}</p>}
     </footer>}
   </div>;
 }

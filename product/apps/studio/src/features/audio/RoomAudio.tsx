@@ -15,7 +15,7 @@ interface Props {
   onHeard?: () => void;
 }
 
-export default function RoomAudio({ roundId, audioId, audioRef, stopRef, label = '表达者录音', tracked, buttonOnly, blocked, onHeard }: Props) {
+export default function RoomAudio({ roundId, audioId, audioRef, stopRef, label = '表达者录音', tracked, blocked, onHeard }: Props) {
   const local = useRef<HTMLAudioElement>(null);
   const [state, setState] = useState<'new' | 'playing' | 'paused' | 'heard'>('new');
   const [pending, setPending] = useState(false);
@@ -97,12 +97,12 @@ export default function RoomAudio({ roundId, audioId, audioRef, stopRef, label =
       local.current = node;
       if (typeof audioRef === 'function') audioRef(node);
       else if (audioRef) audioRef.current = node;
-    }} hidden={tracked || buttonOnly || blocked} controls={!tracked && !buttonOnly && !blocked} preload="none" aria-label={label}
+    }} hidden preload="none" aria-label={label}
       onPlay={() => blocked ? local.current?.pause() : setState('playing')}
       onPause={() => { if (!local.current?.ended) setState(state => state === 'playing' ? 'paused' : state); }}
       onEnded={() => { heard.current = true; setState('heard'); onHeard?.(); }}
       onError={() => { setState('new'); setError('暂时无法播放，请重新点击播放。'); }} />
-    {(tracked || buttonOnly) && <AudioPlaybackTime audio={local} />}
+    {!blocked && <AudioPlaybackTime audio={local} />}
     {error && <p role="alert" className="w-full text-sm text-[#a3452a]">{error}</p>}
   </div>;
 }

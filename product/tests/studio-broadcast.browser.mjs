@@ -57,6 +57,35 @@ try {
   await button(owner, '添加信息点').click();
   await button(owner, '确认重点并发布').click();
   await owner.getByRole('heading', { name: '留言已发布' }).waitFor();
+  const publicationReplayPath = `/api/rooms/${room}/replay-publication`;
+  const authorReplay = owner.waitForResponse(response => response.url().endsWith(publicationReplayPath) && response.request().method() === 'POST');
+  await button(owner, '再来一轮').click();
+  assert.equal((await authorReplay).status(), 201);
+  await owner.waitForURL(url => url.searchParams.has('room') && url.searchParams.get('room') !== room);
+  const nextRoom = new URL(owner.url()).searchParams.get('room');
+  await button(owner, '开始录音').waitFor();
+  const resumedAuthorRoom = await (await owner.request.get(origin + '/api/rooms/' + nextRoom)).json();
+  assert.equal(resumedAuthorRoom.topic, topic);
+  assert.equal(resumedAuthorRoom.broadcast, true);
+  assert.equal(resumedAuthorRoom.broadcastPublished, false);
+  assert.equal(resumedAuthorRoom.visibility, 'public');
+  assert.equal(resumedAuthorRoom.durationSeconds, 30);
+  assert.equal((await (await owner.request.get(origin + '/api/rooms/' + room)).json()).broadcastPublished, true);
+  await owner.goto(origin + '/?room=' + room);
+  const authorRetry = owner.waitForResponse(response => response.url().endsWith(publicationReplayPath) && response.request().method() === 'POST');
+  await button(owner, '再来一轮').click();
+  assert.equal((await authorRetry).status(), 200);
+  await owner.waitForURL(url => url.searchParams.get('room') === nextRoom);
+  assert.equal((await post(owner, '/api/rooms/' + nextRoom + '/leave')).status(), 200);
+  await owner.goto(origin + '/?room=' + room);
+  const afterClosing = owner.waitForResponse(response => response.url().endsWith(publicationReplayPath) && response.request().method() === 'POST');
+  await button(owner, '再来一轮').click();
+  assert.equal((await afterClosing).status(), 201);
+  await owner.waitForURL(url => url.searchParams.has('room') && ![room, nextRoom].includes(url.searchParams.get('room')));
+  const replacementRoom = new URL(owner.url()).searchParams.get('room');
+  await button(owner, '开始录音').waitFor();
+  assert.equal((await post(owner, '/api/rooms/' + replacementRoom + '/leave')).status(), 200);
+  await owner.goto(origin + '/?room=' + room);
   await button(owner, '返回广场').click();
   await owner.waitForURL(url => url.hash === '#lobby-title');
 
@@ -93,11 +122,16 @@ try {
       assert.ok(content?.trim() && !content.includes('暂时没有'));
     }
     assert.doesNotMatch(await page.locator('main').innerText(), /复述验收甲|复述验收乙/);
-    await button(page, '返回广场').click();
+    const previousId = new URL(page.url()).searchParams.get('broadcast');
+    await button(page, '再来一轮').click();
+    await page.waitForURL(url => url.searchParams.has('broadcast') && url.searchParams.get('broadcast') !== previousId);
+    await button(page, '开始复述').waitFor();
+    assert.equal((await (await page.request.get(origin + attemptPath(previousId))).json()).status, 'ready');
+    await button(page, '离开训练室').click();
     await page.waitForURL(url => url.hash === '#lobby-title');
     await publication(page).waitFor();
   }
-  console.log('Public broadcast passed: one publication, two private attempts, optional playback, AI ratings, return to Plaza.');
+  console.log('Public broadcast passed: private attempts, playback, AI ratings, direct replay, previous reports preserved.');
 } finally {
   await Promise.allSettled(contexts.map(context => context.request.post(origin + '/api/sessions/logout', { headers: { Origin: origin }, data: {} })));
   await browser.close();

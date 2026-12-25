@@ -3,22 +3,24 @@ import { Icon } from '../../Shell.tsx';
 import { ApiError } from '../../training-api.ts';
 import { ListenBeforeRetell } from '../audio/ListenBeforeRetell.tsx';
 import Recorder from '../audio/Recorder.tsx';
-import { readBroadcastAttempt, uploadBroadcastRetell, type BroadcastAttempt, type BroadcastReport } from './broadcast-api.ts';
+import { readBroadcastAttempt, replayBroadcast, uploadBroadcastRetell, type BroadcastAttempt, type BroadcastReport } from './broadcast-api.ts';
 
-type Props = { id: string; onExit: () => void };
+type Props = { id: string; onExit: () => void; onReplay: (id: string) => void };
 const steps = ['听广播', '录制复述', 'AI 复述评级'];
 
 export default function BroadcastPractice(props: Props) {
   return <BroadcastSession key={props.id} {...props} />;
 }
 
-function BroadcastSession({ id, onExit }: Props) {
+function BroadcastSession({ id, onExit, onReplay }: Props) {
   const [attempt, setAttempt] = useState<BroadcastAttempt | null>(null);
   const [revision, setRevision] = useState(0);
   const [loadError, setLoadError] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [recordingStep, setRecordingStep] = useState<'listen' | 'record' | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [replaying, setReplaying] = useState(false);
+  const replayPending = useRef(false);
   const clip = useRef<Blob | null>(null);
   const upload = useRef<AbortController | null>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
@@ -49,6 +51,16 @@ function BroadcastSession({ id, onExit }: Props) {
   function refresh() {
     setLoadError('');
     setRevision(value => value + 1);
+  }
+
+  async function nextRound() {
+    if (replayPending.current) return;
+    replayPending.current = true;
+    setReplaying(true);
+    setLoadError('');
+    try { onReplay((await replayBroadcast(id)).id); }
+    catch (failure) { setLoadError(failure instanceof Error ? failure.message : '暂时无法开始下一轮，请重试。'); }
+    finally { replayPending.current = false; setReplaying(false); }
   }
 
   async function submit(recording: Blob) {
@@ -100,7 +112,7 @@ function BroadcastSession({ id, onExit }: Props) {
   return <div className="training-bg min-h-[calc(100vh-64px)] px-4 pb-24 pt-7 sm:px-8 lg:pb-10">
     <div className="mx-auto max-w-3xl">
       <header className="mb-6">
-        <button type="button" className="back-link min-h-10" onClick={onExit}>← 回广场</button>
+        <button type="button" className="text-button float-right min-h-10" onClick={onExit}>离开训练室</button>
         <h1 className="page-title mt-2">广播复述</h1>
         {attempt && <p className="mt-2 break-words text-sm text-[#5d6963]">{attempt.title}</p>}
       </header>
@@ -159,7 +171,7 @@ function BroadcastSession({ id, onExit }: Props) {
       </section>}
       {attempt?.status === 'ready' && (attempt.report ? <Report report={attempt.report} headingRef={stepHeading}
         sourceAudioUrl={attempt.sourceAudioUrl} sourceTranscript={attempt.sourceTranscript ?? null}
-        retellAudioUrl={attempt.retellAudioUrl ?? null} onReload={refresh} onExit={onExit} /> : <section className="card p-6 sm:p-8">
+        retellAudioUrl={attempt.retellAudioUrl ?? null} onReload={refresh} onReplay={() => void nextRound()} replaying={replaying} /> : <section className="card p-6 sm:p-8">
         <p role="status" className="text-sm">暂时无法显示报告。</p>
         <button type="button" className="secondary-button mt-3" onClick={refresh}>刷新报告</button>
       </section>)}
@@ -174,10 +186,11 @@ interface ReportProps {
   sourceTranscript: string | null;
   retellAudioUrl: string | null;
   onReload: () => void;
-  onExit: () => void;
+  onReplay: () => void;
+  replaying: boolean;
 }
 
-function Report({ report, headingRef, sourceAudioUrl, sourceTranscript, retellAudioUrl, onReload, onExit }: ReportProps) {
+function Report({ report, headingRef, sourceAudioUrl, sourceTranscript, retellAudioUrl, onReload, onReplay, replaying }: ReportProps) {
   return <section className="card p-6 sm:p-8" aria-labelledby="broadcast-report-title">
     <header>
       <h2 id="broadcast-report-title" ref={headingRef} tabIndex={-1} className="text-lg font-semibold">AI 复述评级</h2>
@@ -196,7 +209,7 @@ function Report({ report, headingRef, sourceAudioUrl, sourceTranscript, retellAu
       {retellAudioUrl && <ReportAudio key={`retell:${retellAudioUrl}`} src={retellAudioUrl}
         label="我的复述录音" transcript={report.retellTranscript ?? null} onReload={onReload} />}
     </div>}
-    <button type="button" className="primary-button mt-6" onClick={onExit}>返回广场</button>
+    <div className="mt-6 border-t border-[#e8ebe6] pt-5"><button type="button" className="primary-button" disabled={replaying} onClick={onReplay}><Icon name="rotate" size={16} />{replaying ? '正在准备…' : '再来一轮'}</button></div>
   </section>;
 }
 

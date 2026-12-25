@@ -5,9 +5,7 @@ import { Icon } from '../../Shell.tsx';
 import { ApiError } from '../../training-api.ts';
 import { adviceSource, archivePractice, comparisonSource, readPracticeAdvice, submitPracticeFeedback } from './practice-api.ts';
 import type { PracticeAnalysis, PracticeRoom } from './practice-api.ts';
-
-const retellOptions = ['遗漏重要信息', '理解不到位', '理解偏了', '杜撰信息', '强加信息', '重点被误解', '语意被误解'];
-const selfOptions = ['我表达不清', '我言不达意', '我记不清', '我有点紧张'];
+import { listenerSelfLabels, retellFeedbackLabels } from '../review/feedback-labels.ts';
 
 export function ChoiceFields({ legend, options, selected, onChange, disabled }: {
   legend: string;
@@ -123,8 +121,8 @@ export function PracticeReview({ room, analysis, onRestart, onArchived }: {
         </label>)}
       </div>
     </fieldset>
-    <ChoiceFields legend="核对复述偏差" options={retellOptions} selected={retell} onChange={setRetell} disabled={confirmed || busy} />
-    <ChoiceFields legend="复述者给自己贴标签" options={selfOptions} selected={self} onChange={setSelf} disabled={confirmed || busy} />
+    <ChoiceFields legend="给复述者贴的标签" options={retellFeedbackLabels} selected={retell} onChange={setRetell} disabled={confirmed || busy} />
+    <ChoiceFields legend="复述者给自己贴标签" options={listenerSelfLabels} selected={self} onChange={setSelf} disabled={confirmed || busy} />
     {error && <p role="alert" className="mt-4 text-sm text-[#9a4c33]">{error}</p>}
     {confirmed ? <section className="mt-7 border-t border-[#e2e6e1] pt-5">
       <h3 className="text-base font-semibold">复盘建议</h3>

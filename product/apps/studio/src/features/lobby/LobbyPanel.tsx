@@ -17,7 +17,7 @@ interface Room {
 interface LobbyPage { items: Room[]; nextCursor: string | null }
 const labels = {
   sync: '双人练习 · 立即开始', async: '双人练习 · 稍后开始',
-  solo: '双座位自练', teen: '双座位自练', practice: '机器练习',
+  solo: '单人练习', teen: '单人练习', practice: '机器练习',
 };
 const query = (scope: Scope, cursor?: string) =>
   '/api/studio/lobby?' + new URLSearchParams({ scope, ...(cursor ? { cursor } : {}) }).toString();
@@ -29,7 +29,7 @@ function progress(room: Room) {
   return '训练中';
 }
 
-export function LobbyPanel({ account, initialScope, onLogin, onCreate, onOpen, onBroadcast }: {
+export function LobbyPanel({ account, initialScope, onLogin, onOpen, onBroadcast }: {
   account?: string;
   initialScope: Scope;
   onLogin: () => void;
@@ -115,7 +115,6 @@ export function LobbyPanel({ account, initialScope, onLogin, onCreate, onOpen, o
   return <section className="mt-8" aria-labelledby="lobby-title">
     <div className="section-head">
       <div><h2 id="lobby-title" className="scroll-mt-20" tabIndex={-1}>广场</h2><p>加入搭档的训练，或继续自己的练习。</p></div>
-      {account && <button type="button" className="text-button" onClick={onCreate}><Icon name="plus" size={16} />新建房间</button>}
     </div>
     {!account ? <div className="card p-5"><button type="button" className="secondary-button" onClick={onLogin}>登录查看广场</button></div>
       : <>

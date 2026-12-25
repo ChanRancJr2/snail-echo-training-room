@@ -1,18 +1,17 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { Icon } from './Shell.tsx';
-import { accuracy, materialTitle, modeLabel, recordDateLabel, recordTitle, type Activity, type TrainingRecord } from './studio-data.ts';
+import { accuracy, modeLabel, recordDateLabel, recordTitle, type Activity, type TrainingRecord } from './studio-data.ts';
 
-export function StudioHome({ nickname, activity, onCreate, onTraining, onHistory, onReport, children }: {
+export function StudioHome({ nickname, activity, onStartGuide, guideBusy, guideError, onHistory, onReport, children }: {
   nickname: string | undefined;
   activity: Activity | null;
-  onCreate: () => void;
-  onTraining: (id?: string, mode?: string) => void;
+  onStartGuide: () => void;
+  guideBusy: boolean;
+  guideError: string;
   onHistory: () => void;
   onReport: (record: TrainingRecord) => void;
   children: ReactNode;
 }) {
-  const room = activity?.active[0];
-  const roomTitle = room?.mode === 'practice' ? materialTitle(room.topic) : room?.topic;
   const recent = activity?.recent ?? [];
   const today = new Date();
   const week = activity?.week;
@@ -27,19 +26,18 @@ export function StudioHome({ nickname, activity, onCreate, onTraining, onHistory
         <h1 className="page-title mt-2">{nickname ? `你好，${nickname}` : '回声训练室'}</h1>
         <p className="mt-2 text-sm text-[#7c8581]">今天也花几分钟，认真听见彼此。</p>
       </div>
-      <button onClick={onCreate} className="primary-button"><Icon name="plus" size={18} />创建训练室</button>
     </section>
     <section className="grid gap-5 xl:grid-cols-[1.7fr_1fr]">
-      <div className="hero-card relative overflow-hidden">
+      <div className="hero-card relative overflow-hidden" aria-labelledby="beginner-title">
         <div className="relative z-10 max-w-md">
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/70 px-3 py-1.5 text-xs font-medium text-[#7d4c31]"><span className="h-2 w-2 rounded-full bg-[#e58d58]" />进行中的训练</span>
-          <h2 className="mt-6 text-[28px] font-semibold leading-tight tracking-tight text-[#3d372f]">{roomTitle ?? '还没有进行中的训练'}</h2>
-          {room && <div className="mt-5 flex flex-wrap gap-4 text-xs text-[#766d64]">
-            <span className="flex items-center gap-1.5"><Icon name="users" size={15} />{modeLabel(room.mode)}</span>
-            <span className="flex items-center gap-1.5"><Icon name="clock" size={15} />{room.duration} 秒</span>
-            <span className="flex items-center gap-1.5"><Icon name={room.visibility === 'public' ? 'eye' : 'lock'} size={15} />{room.visibility === 'public' ? '公开房间' : '私密房间'}</span>
-          </div>}
-          <button onClick={() => onTraining(room?.id, room?.mode)} className="mt-7 inline-flex items-center gap-2 rounded-xl bg-[#2f3934] px-5 py-3 text-sm font-medium text-white transition hover:bg-[#18201c]">{room ? '继续训练' : '打开训练'} <Icon name="arrow" size={17} /></button>
+          <h2 id="beginner-title" className="text-[32px] font-bold leading-tight tracking-tight text-[#3d372f] sm:text-[40px]">新手引导</h2>
+          <p className="mt-4 text-lg font-medium leading-relaxed text-[#766d64] sm:text-xl">从一句话，开始认真听见</p>
+          <p className="mt-4 max-w-xs text-sm leading-7 text-[#766d64]">听机器说一句话，用自己的话复述，再看看反馈。轻松走完你的第一轮。</p>
+          <ol className="mt-5 flex flex-wrap gap-x-4 gap-y-2 text-xs text-[#766d64]" aria-label="新手练习流程">
+            {['听一句', '试着复述', '看看反馈'].map((step, index) => <li key={step} className="flex items-center gap-1.5"><span className="grid h-5 w-5 place-items-center rounded-full bg-white/70">{index + 1}</span>{step}</li>)}
+          </ol>
+          <button onClick={onStartGuide} disabled={guideBusy} className="primary-button mt-6">{guideBusy ? '正在准备…' : '开始训练'} <Icon name="arrow" size={17} /></button>
+          {guideError && <p role="alert" className="mt-3 text-sm text-[#9a4c33]">{guideError}</p>}
         </div>
         <div className="echo-art" aria-hidden="true"><i /><i /><i /><i /></div>
       </div>

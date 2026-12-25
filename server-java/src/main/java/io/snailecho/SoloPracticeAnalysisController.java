@@ -38,9 +38,9 @@ class SoloPracticeAnalysisController {
 
     record Report(@NotNull Boolean accepted) {}
     record Review(@NotNull @Size(max = 12) List<SoloPracticeAnalysis.ReviewChoice> choices) {}
-    record WholeReview(@NotNull @Size(max = 7) List<String> retellTags,
+    record WholeReview(@NotNull @Size(max = 11) List<String> retellTags,
                        @Size(max = 5) List<String> expressionTags, @Size(max = 500) String note,
-                       @Size(max = 4) List<String> listenerSelfTags,
+                       @Size(max = 8) List<String> listenerSelfTags,
                        @Size(max = 12) List<@NotNull @Size(max = 48) String> accuratePointIds) {}
 
     @PostMapping(value = "/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

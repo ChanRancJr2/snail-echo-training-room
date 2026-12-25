@@ -64,59 +64,55 @@ export function Icon({ name, size = 20, className = '' }: { name: IconName; size
 }
 
 const nav: { id: Page; label: string; icon: IconName }[] = [
-  { id: 'home', label: '首页', icon: 'home' },
-  { id: 'create', label: '创建训练室', icon: 'plus' },
-  { id: 'training', label: '训练中', icon: 'wave' },
-  { id: 'feedback', label: '反馈标注', icon: 'tag' },
-  { id: 'report', label: '复盘报告', icon: 'chart' },
+  { id: 'home', label: '主页', icon: 'home' },
+  { id: 'create', label: '创建', icon: 'plus' },
+  { id: 'training', label: '训练', icon: 'wave' },
+  { id: 'phrases', label: '工具箱', icon: 'book' },
+  { id: 'history', label: '记录', icon: 'calendar' },
 ]
 
-const moduleNav: { id: Page; label: string; icon: IconName }[] = [
+const toolsNav: { id: Page; label: string; icon: IconName }[] = [
   { id: 'phrases', label: '语句库', icon: 'book' },
   { id: 'learning', label: '沟通方法学习', icon: 'spark' },
   { id: 'methods', label: '训练方式方法', icon: 'target' },
-  { id: 'history', label: '历史记录', icon: 'calendar' },
 ]
 
+function navigationPage(page: Page): Page {
+  if (page === 'learning' || page === 'methods') return 'phrases'
+  if (page === 'feedback') return 'training'
+  if (page === 'report') return 'history'
+  return page
+}
+
 export function AppShell({ page, setPage, nickname, onAccount, children }: { page: Page; setPage: (p: Page) => void; nickname: string | undefined; onAccount: () => void; children: ReactNode }) {
+  const activePage = navigationPage(page)
   return (
     <div className="min-h-screen bg-[#f6f7f3] text-[#26312d]">
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[232px] flex-col border-r border-[#e1e5df] bg-[#fbfcf9] px-4 py-6 lg:flex">
-        <button onClick={() => setPage('home')} className="flex items-center gap-3 px-3 text-left">
+        <div className="flex items-center gap-3 px-3 text-left">
           <span className="grid h-10 w-10 place-items-center rounded-[14px] bg-[#165f51] text-white shadow-sm"><Icon name="wave" size={21} /></span>
           <span><b className="block text-[16px] tracking-tight">回声训练室</b><small className="text-[10px] uppercase tracking-[.2em] text-[#87918c]">Echo Studio</small></span>
-        </button>
-        <nav className="mt-10 space-y-1">
-          {nav.map((item) => <button key={item.id} onClick={() => setPage(item.id)} aria-current={page === item.id ? 'page' : undefined} className={`nav-item ${page === item.id ? 'nav-active' : ''}`}><Icon name={item.icon} size={18} /><span>{item.label}</span></button>)}
-        </nav>
-        <p className="mb-2 mt-6 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-[#a0a8a4]">工具与记录</p>
-        <nav className="space-y-1">
-          {moduleNav.map((item) => <button key={item.id} onClick={() => setPage(item.id)} aria-current={page === item.id ? 'page' : undefined} className={`nav-item ${page === item.id ? 'nav-active' : ''}`}><Icon name={item.icon} size={18} /><span>{item.label}</span>{item.id === 'learning' && <small className="ml-auto rounded bg-[#edf0ec] px-1.5 py-0.5 text-[8px] text-[#7d8782]">V2</small>}</button>)}
-        </nav>
-        <div className="mt-auto space-y-1 border-t border-[#e7e9e5] pt-4">
-          <button onClick={() => setPage('methods')} className="nav-item"><Icon name="book" size={18} />使用指南</button>
-          <button className="nav-item" onClick={onAccount}><Icon name="settings" size={18} />会话设置</button>
-          <div className="mt-4 flex items-center gap-3 rounded-2xl bg-[#f0f2ed] p-3">
-            <div className="grid h-9 w-9 place-items-center rounded-full bg-[#f1cfb7] text-sm font-semibold text-[#7d492c]">{nickname?.slice(0, 1) || '访'}</div>
-            <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium">{nickname || '访客'}</p><p className="text-[11px] text-[#8b948f]">{nickname ? '昵称会话' : '尚未登录'}</p></div>
-            <Icon name="more" size={17} className="text-[#8b948f]" />
-          </div>
         </div>
+        <nav className="mt-10 space-y-1" aria-label="主导航">
+          {nav.map((item) => <button key={item.id} onClick={() => setPage(item.id)} aria-current={activePage === item.id ? 'page' : undefined} className={`nav-item ${activePage === item.id ? 'nav-active' : ''}`}><Icon name={item.icon} size={18} /><span>{item.label}</span></button>)}
+        </nav>
       </aside>
       <header className="app-header fixed inset-x-0 top-0 z-20 flex h-16 items-center justify-between border-b border-[#e1e5df] bg-[#fbfcf9]/95 px-5 backdrop-blur lg:left-[232px] lg:px-8">
         <div className="flex items-center gap-3 lg:hidden"><span className="grid h-9 w-9 place-items-center rounded-xl bg-[#165f51] text-white"><Icon name="wave" size={19} /></span><b>回声训练室</b></div>
         <p className="hidden text-[13px] text-[#7a847f] lg:block">把“我以为我听懂了”，变成“我确认我听懂了”</p>
-        <div className="ml-auto flex items-center gap-3"><button className="icon-button relative" aria-label="查看训练与留言" onClick={() => setPage('training')}><Icon name="bell" size={19} /></button><div className="hidden h-8 w-px bg-[#e1e5df] sm:block" /><button aria-label={nickname ? '退出登录' : '昵称登录'} onClick={onAccount} className="flex items-center gap-2 text-sm font-medium"><span className="grid h-8 w-8 place-items-center rounded-full bg-[#f1cfb7] text-xs text-[#7d492c]">{nickname?.slice(0, 1) || '访'}</span>{nickname || '昵称登录'} <Icon name="chevron" size={14} className="rotate-90 text-[#7a847f]" /></button></div>
+        <div className="ml-auto flex items-center gap-3"><button aria-label={nickname ? '退出登录' : '昵称登录'} onClick={onAccount} className="flex items-center gap-2 text-sm font-medium"><span className="grid h-8 w-8 place-items-center rounded-full bg-[#f1cfb7] text-xs text-[#7d492c]">{nickname?.slice(0, 1) || '访'}</span>{nickname || '昵称登录'} <Icon name="chevron" size={14} className="rotate-90 text-[#7a847f]" /></button></div>
       </header>
-      <main className="app-main min-h-screen pt-16 lg:ml-[232px]">{children}</main>
-      <nav className="mobile-tab fixed inset-x-3 bottom-3 z-40 flex justify-around rounded-2xl border border-[#dfe4de] bg-white/95 p-2 shadow-xl backdrop-blur lg:hidden">
-        {[
-          { id: 'home' as Page, label: '首页', icon: 'home' as IconName },
-          { id: 'create' as Page, label: '创建', icon: 'plus' as IconName },
-          { id: 'training' as Page, label: '训练', icon: 'wave' as IconName },
-          { id: 'phrases' as Page, label: '工具箱', icon: 'book' as IconName },
-          { id: 'history' as Page, label: '记录', icon: 'calendar' as IconName },
-        ].map((item) => <button key={item.id} onClick={() => setPage(item.id)} aria-current={page === item.id ? 'page' : undefined} className={`flex min-w-14 flex-col items-center gap-1 rounded-xl px-2 py-1.5 text-[10px] ${page === item.id || (item.id === 'phrases' && ['learning','methods'].includes(page)) ? 'bg-[#e3eee9] text-[#165f51]' : 'text-[#7a847f]'}`}><Icon name={item.icon} size={18} />{item.label}</button>)}
+      <main className="app-main min-h-screen pt-16 lg:ml-[232px]">
+        {activePage === 'phrases' && <nav aria-label="工具箱分类" className="mx-auto flex max-w-[1180px] flex-wrap gap-2 px-4 pt-6 sm:px-6 lg:px-8">
+          {toolsNav.map(item => <button key={item.id} onClick={() => setPage(item.id)}
+            aria-current={page === item.id ? 'page' : undefined} className={page === item.id ? 'primary-button' : 'secondary-button'}>
+            <Icon name={item.icon} size={16} />{item.label}
+          </button>)}
+        </nav>}
+        {children}
+      </main>
+      <nav aria-label="主导航" className="mobile-tab fixed inset-x-3 bottom-3 z-40 flex justify-around rounded-2xl border border-[#dfe4de] bg-white/95 p-2 shadow-xl backdrop-blur lg:hidden">
+        {nav.map((item) => <button key={item.id} onClick={() => setPage(item.id)} aria-current={activePage === item.id ? 'page' : undefined} className={`flex min-w-14 flex-col items-center gap-1 rounded-xl px-2 py-1.5 text-[10px] ${activePage === item.id ? 'bg-[#e3eee9] text-[#165f51]' : 'text-[#7a847f]'}`}><Icon name={item.icon} size={18} />{item.label}</button>)}
       </nav>
     </div>
   )

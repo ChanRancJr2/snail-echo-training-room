@@ -158,6 +158,9 @@ interface RoomMapper {
     @Select("SELECT " + ROUND_COLUMNS + " FROM rounds WHERE room_id = #{id} ORDER BY sequence_no DESC LIMIT 1")
     Round latestRound(String id);
 
+    @Select("SELECT " + ROUND_COLUMNS + " FROM rounds WHERE id = #{id} AND room_id = #{roomId}")
+    Round roundInRoom(@Param("id") String id, @Param("roomId") String roomId);
+
     @Insert("""
         INSERT INTO rounds (id, room_id, sequence_no, stage, speaker_session_id, listener_session_id, teen_role)
         VALUES (#{id}, #{room}, #{sequence}, 'TASK', #{speaker}, #{listener}, #{teenRole})

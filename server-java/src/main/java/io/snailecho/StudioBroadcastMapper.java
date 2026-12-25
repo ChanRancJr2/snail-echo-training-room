@@ -32,7 +32,7 @@ interface StudioBroadcastMapper {
     @Select("SELECT id FROM studio_broadcasts WHERE room_id = #{roomId}")
     String publicationForRoom(String roomId);
 
-    @Select("SELECT r.owner_id FROM studio_broadcasts b JOIN rooms r ON r.id = b.room_id WHERE b.id = #{id}")
+    @Select("SELECT r.owner_id FROM studio_broadcasts b JOIN rooms r ON r.id = b.room_id WHERE b.id = #{id} FOR UPDATE")
     String publicationOwner(String id);
 
     @Insert("""
@@ -48,8 +48,17 @@ interface StudioBroadcastMapper {
         """)
     void createAttempt(@Param("id") String id, @Param("broadcast") String broadcast, @Param("listener") String listener);
 
-    @Select("SELECT id FROM studio_broadcast_attempts WHERE broadcast_id = #{broadcast} AND listener_id = #{listener}")
+    @Select("SELECT id FROM studio_broadcast_attempts WHERE broadcast_id = #{broadcast} AND listener_id = #{listener} ORDER BY created_at DESC, id DESC LIMIT 1")
     String attemptForListener(@Param("broadcast") String broadcast, @Param("listener") String listener);
+
+    @Select("SELECT id FROM studio_broadcast_attempts WHERE previous_attempt_id = #{id} AND listener_id = #{listener}")
+    String successor(@Param("id") String id, @Param("listener") String listener);
+
+    @Insert("""
+        INSERT INTO studio_broadcast_attempts (id, broadcast_id, listener_id, previous_attempt_id)
+        SELECT #{next}, broadcast_id, listener_id, id FROM studio_broadcast_attempts WHERE id = #{id}
+        """)
+    void replay(@Param("id") String id, @Param("next") String next);
 
     @Select("""
         SELECT t.id, r.topic AS title, r.duration_seconds, r.retell_style, b.source_round_id,

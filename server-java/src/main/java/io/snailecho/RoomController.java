@@ -191,6 +191,22 @@ class RoomController {
         return rooms.prepareNext(roomId.toString(), actor(from, cookie), request.roundId().toString(), request.expectedVersion());
     }
 
+    @PostMapping("/api/rooms/{roomId}/replay-publication")
+    ResponseEntity<RoomService.CreateResult> replayPublication(@PathVariable UUID roomId,
+                                                              @RequestHeader(value = "Origin", required = false) String from,
+                                                              @CookieValue(value = SESSION, required = false) String cookie) {
+        var data = rooms.replayPublication(roomId.toString(), actor(from, cookie));
+        return ResponseEntity.status(data.created() ? 201 : 200).body(data);
+    }
+
+    @PostMapping("/api/rooms/{roomId}/replay")
+    RoomService.State replay(@PathVariable UUID roomId,
+                             @RequestHeader(value = "Origin", required = false) String from,
+                             @CookieValue(value = SESSION, required = false) String cookie,
+                             @Valid @RequestBody NextRoundRequest request) {
+        return rooms.replay(roomId.toString(), actor(from, cookie), request.roundId().toString(), request.expectedVersion());
+    }
+
     @PostMapping("/api/rooms/{roomId}/swap-seats")
     RoomService.State swapSeats(@PathVariable UUID roomId,
                                 @RequestHeader(value = "Origin", required = false) String from,

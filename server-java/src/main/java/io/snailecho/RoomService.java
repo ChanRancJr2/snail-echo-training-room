@@ -296,6 +296,62 @@ public class RoomService {
         return state(database.room(roomId), actor, database.members(roomId));
     }
 
+    public CreateResult replayPublication(String roomId, String actor) {
+        // Match create()'s session-before-room lock order and serialize retries across tabs.
+        if (database.lockSession(actor) == null) throw new ApiFailure(401, "UNAUTHENTICATED");
+        var source = lockRoom(roomId);
+        member(database.members(roomId), actor);
+        if (!actor.equals(source.ownerId())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
+        if ("CLOSED".equals(source.status())) throw new ApiFailure(404, "ROOM_CLOSED");
+        if (!source.broadcast() || !database.broadcastPublished(roomId)) throw new ApiFailure(409, "WRONG_STAGE");
+        String predecessor = roomId;
+        var visited = new java.util.HashSet<String>();
+        while (visited.add(predecessor)) {
+            String key = "broadcast-replay-" + predecessor;
+            var existing = database.createdRoom(actor, key);
+            if (existing != null) {
+                existing = lockRoom(existing.id());
+                if ("CLOSED".equals(existing.status())) {
+                    predecessor = existing.id();
+                    continue;
+                }
+            }
+            return create(actor, key, "async", source.durationSeconds(), source.retellStyle(), source.topic(),
+                    null, null, "public", true);
+        }
+        throw new ApiFailure(409, "STALE_VERSION");
+    }
+
+    public State replay(String roomId, String actor, String roundId, long expectedVersion) {
+        var room = lockRoom(roomId);
+        var members = database.members(roomId);
+        var me = member(members, actor);
+        if ("CLOSED".equals(room.status())) throw new ApiFailure(404, "ROOM_CLOSED");
+        if ("observer".equals(me.role())) throw new ApiFailure(403, "FORBIDDEN_ROLE");
+        if (room.broadcast()) throw new ApiFailure(409, "WRONG_STAGE");
+        var previous = database.roundInRoom(roundId, roomId);
+        if (previous == null) throw new ApiFailure(409, "STALE_VERSION");
+        if (!actor.equals(previous.speakerSessionId()) && !actor.equals(previous.listenerSessionId())) {
+            throw new ApiFailure(403, "FORBIDDEN_ROLE");
+        }
+        if (!"ARCHIVED".equals(previous.stage())) throw new ApiFailure(409, "WRONG_STAGE");
+        if (previous.version() != expectedVersion) throw new ApiFailure(409, "STALE_VERSION");
+        var latest = database.latestRound(roomId);
+        // The locked predecessor is the idempotency key for both participants and network retries.
+        if (latest != null && latest.sequenceNo() == previous.sequenceNo() + 1) return state(room, actor, members);
+        if (latest == null || !roundId.equals(latest.id())) throw new ApiFailure(409, "STALE_VERSION");
+        requireWaiting(room);
+        var speaker = members.stream().filter(m -> "speaker".equals(m.role())).findFirst().orElse(null);
+        var listener = sameDevice(room.mode()) ? speaker
+                : members.stream().filter(m -> "listener".equals(m.role())).findFirst().orElse(null);
+        if (speaker == null || listener == null) throw new ApiFailure(409, "PLAYERS_NOT_READY");
+        // Archiving already applies the mode's seat exchange. Reuse those members and settings.
+        database.startRound(uuid(), roomId, previous.sequenceNo() + 1, speaker.sessionId(),
+                "async".equals(room.mode()) ? null : listener.sessionId(), room.teenRole());
+        database.setStatus(roomId, "ACTIVE");
+        return state(database.room(roomId), actor, members);
+    }
+
     public State swapSeats(String roomId, String actor, long expectedVersion) {
         var room = lockRoom(roomId);
         var members = database.members(roomId);
