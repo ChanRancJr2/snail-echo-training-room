@@ -18,7 +18,7 @@ async function login(name) {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(entry, { waitUntil: 'domcontentloaded' });
   if (atRoot) {
-    assert.equal(await page.title(), '回声训练室 V2.1.2');
+    assert.equal(await page.title(), '回声训练室 V2.2.1');
     await page.getByRole('heading', { name: '广场', exact: true }).waitFor();
   }
   await button(page, '昵称登录').click();
@@ -35,7 +35,7 @@ try {
       const response = await owner.request.get(origin + path);
       assert.equal(response.status(), 200, path);
       const html = await response.text();
-      assert.match(html, /<title>回声训练室 V2\.1\.2<\/title>/, path);
+      assert.match(html, /<title>回声训练室 V2\.2\.1<\/title>/, path);
       assert.match(html, /<script type="module"[^>]+src="\/studio\/assets\//, path);
     }
   }
